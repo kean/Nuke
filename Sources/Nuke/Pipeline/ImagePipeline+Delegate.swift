@@ -218,11 +218,6 @@ extension ImagePipeline {
         }
     }
 
-    nonisolated func imageTaskCreated(_ task: ImageTask, isDataTask: Bool) {
-        guard !isDataTask && !isDefaultDelegate else { return }
-        delegate.imageTaskCreated(task, pipeline: self)
-    }
-
     func imageTaskDidStart(_ task: ImageTask, isDataTask: Bool) {
         guard !isDataTask && !isDefaultDelegate else { return }
         delegate.imageTaskDidStart(task, pipeline: self)
