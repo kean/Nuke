@@ -20,6 +20,12 @@
 
 # Nuke 14
 
+## Nuke 14.0.1
+
+*Unreleased*
+
+- Fix `[Decompressor] Error -17102 decompressing image -- possibly corrupt` logged for every PNG, GIF, and WebP image with `ImagePipeline/Configuration-swift.struct/isUsingPrepareForDisplay`, which now applies only to JPEG, HEIC, AVIF, and JPEG XL – https://github.com/kean/Nuke/pull/1130
+
 ## Nuke 14.0
 
 *Nov 22, 2026*

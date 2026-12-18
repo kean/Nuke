@@ -153,6 +153,46 @@ struct ImageDecompressionTests {
         #expect(output.size == input.size)
     }
 
+    @Test(arguments: [
+        ("fixture", "jpeg", true),
+        ("img_751", "heic", true),
+        ("baseline", "jxl", true),
+        ("fixture", "png", false),
+        ("swift", "png", false),
+        ("cat", "gif", false),
+        ("baseline", "webp", false),
+        ("fixture", "ico", false)
+    ])
+    func prepareForDisplayOnlyGetsFormatsItDecodesWithoutAnError(name: String, ext: String, isPrepared: Bool) throws {
+        // GIVEN an image decoded from the format
+        let cgImage = try #require(Test.image(named: name, extension: ext).cgImage)
+
+        // THEN
+        #expect(cgImage.canPrepareForDisplayQuietly == isPrepared)
+    }
+
+    @Test func prepareForDisplayGetsBitmaps() throws {
+        // GIVEN an image with no source format, like the output of a processor
+        let cgImage = try #require(Test.rgbImage(width: 4, height: 4).cgImage)
+
+        // THEN
+        #expect(cgImage.canPrepareForDisplayQuietly)
+    }
+
+    @Test func pngIsDecompressedWithPrepareForDisplayEnabled() throws {
+        // GIVEN a PNG with an alpha channel
+        let input = Test.image(named: "swift", extension: "png")
+
+        // WHEN
+        let output = ImageDecompression.decompress(image: input, isUsingPrepareForDisplay: true)
+
+        // THEN it's drawn into a bitmap of its own
+        #expect(output !== input)
+        #expect(output.cgImage?.utType == nil)
+        #expect(output.sizeInPixels == input.sizeInPixels)
+        #expect(output.cgImage?.isOpaque == false)
+    }
+
     @Test func prepareForDisplayFallsBackToTheInput() {
         // GIVEN an image `preparingForDisplay()` can't prepare
         let input = UIImage()

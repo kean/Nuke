@@ -73,6 +73,10 @@ extension ImagePipeline {
         /// Uses the native `preparingForDisplay()` method for decompression on
         /// iOS, tvOS, and visionOS. Enabled by default. If disabled, or if the
         /// method fails, CoreGraphics-based decompression is used.
+        ///
+        /// It applies to JPEG, HEIC, AVIF, and JPEG XL. Other formats, such as
+        /// PNG, GIF, and WebP, use CoreGraphics-based decompression, because
+        /// `preparingForDisplay()` logs an error for every one of them.
         public var isUsingPrepareForDisplay: Bool = true
 
 #if os(macOS)

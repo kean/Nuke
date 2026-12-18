@@ -169,7 +169,7 @@ extension PlatformImage {
     /// Decompresses the input image by drawing in the `CGContext`.
     func decompressed(isUsingPrepareForDisplay: Bool) -> PlatformImage? {
 #if os(iOS) || os(tvOS) || os(visionOS)
-        if isUsingPrepareForDisplay, let image = preparingForDisplay() {
+        if isUsingPrepareForDisplay, cgImage?.canPrepareForDisplayQuietly ?? true, let image = preparingForDisplay() {
             return image
         }
 #endif
@@ -393,6 +393,25 @@ extension CGImage {
         return context.makeImage()
     }
 }
+
+#if os(iOS) || os(tvOS) || os(visionOS)
+extension CGImage {
+    /// `preparingForDisplay()` logs "[Decompressor] Error -17102 decompressing
+    /// image -- possibly corrupt" for every PNG, GIF, WebP, TIFF, BMP, and ICO
+    /// image, so it only gets the formats it decodes without the error, and
+    /// images that are already bitmaps – https://github.com/kean/Nuke/issues/1129
+    var canPrepareForDisplayQuietly: Bool {
+        guard let utType else {
+            return true
+        }
+        return CGImage.typesPreparedForDisplayQuietly.contains(utType as String)
+    }
+
+    private static let typesPreparedForDisplayQuietly: Set<String> = [
+        "public.jpeg", "public.heic", "public.heif", "public.avif", "public.jpeg-xl"
+    ]
+}
+#endif
 
 private extension CGAffineTransform {
     /// The transform that displays an image of the given size, in pixels, the

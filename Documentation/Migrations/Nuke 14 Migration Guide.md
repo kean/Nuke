@@ -700,7 +700,7 @@ ImagePipeline.shared = ImagePipeline {
 }
 ```
 
-`isUsingPrepareForDisplay` keeps the depth of the image on iOS, tvOS, and visionOS, where the old path always drew it to 8 bits per component. A 10-bit HEIC or a 16-bit PNG now costs twice the memory, so fewer of them fit in `ImageCache`, and more of them go over its limit for a single entry. 8-bit images cost the same. If your app shows a lot of these images, weigh that against the faster decompression:
+`isUsingPrepareForDisplay` keeps the depth of the image on iOS, tvOS, and visionOS, where the old path always drew it to 8 bits per component. A 10-bit HEIC now costs twice the memory, so fewer of them fit in `ImageCache`, and more of them go over its limit for a single entry. 8-bit images cost the same. If your app shows a lot of these images, weigh that against the faster decompression:
 
 ```swift
 ImagePipeline.shared = ImagePipeline {
