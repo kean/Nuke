@@ -92,6 +92,58 @@ struct ImagePipelineTaskLifetimeTests {
         #expect(await pipeline.taskCount == 0)
     }
 
+    /// With no delegate and no diagnostics to follow the task through the
+    /// actor, a memory cache hit finishes on the caller's thread, so the task
+    /// is never started or added to the list.
+    @Test func memoryCacheHitFinishesBeforeTheTaskIsReturned() async throws {
+        // Given
+        imageCache[Test.request] = Test.container
+        let startedTaskCount = LockedArray<Void>()
+        pipeline.onTaskStarted = { _ in startedTaskCount.append(()) }
+
+        // When
+        let task = pipeline.imageTask(with: Test.request)
+
+        // Then the result is already there
+        let response = try #require(task.status.result).get()
+        #expect(response.cacheType == .memory)
+        #expect(try await task.response.image === response.image)
+        #expect(startedTaskCount.count == 0)
+        #expect(await pipeline.taskCount == 0)
+
+        // And a stream created now gets the result
+        var events: [ImageTask.Event] = []
+        for await event in task.events {
+            events.append(event)
+        }
+        #expect(events.count == 1)
+        guard case .finished(.success(let finished))? = events.first else {
+            Issue.record("Expected a finished event, got \(events)")
+            return
+        }
+        #expect(finished.image === response.image)
+
+        // And the task can't be cancelled after the fact
+        task.cancel()
+        #expect(task.status.result?.error == nil)
+    }
+
+    @Test func previewInTheMemoryCacheIsNotAFinalImage() async throws {
+        // Given only a preview in the memory cache
+        dataLoader.isSuspended = true
+        imageCache[Test.request] = ImageContainer(image: Test.image, isPreview: true)
+
+        // When
+        let task = pipeline.imageTask(with: Test.request)
+
+        // Then the task still loads the image
+        #expect(task.status.result == nil)
+        dataLoader.isSuspended = false
+        let response = try await task.response
+        #expect(response.cacheType == nil)
+        #expect(dataLoader.createdTaskCount == 1)
+    }
+
     @Test func tasksDontAccumulateOnRepeatedMemoryCacheHits() async throws {
         // Given
         imageCache[Test.request] = Test.container

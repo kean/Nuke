@@ -26,6 +26,10 @@
 
 - Fix a resumed download storing corrupted data in the disk cache when the server responds with a range other than the rest of the file – https://github.com/kean/Nuke/pull/1132
 - Fix processors and thumbnails sized in points producing images at half the resolution on visionOS – https://github.com/kean/Nuke/pull/1134
+- Fix a custom data loader losing its data when it calls the completion from a higher-priority thread than the chunks by @mvanhorn in https://github.com/kean/Nuke/pull/1126
+- Memory cache hits through `image(for:)` and `ImageTask/response` are 9.8× faster and make 3 allocations instead of 19, and concurrent hits no longer queue on the pipeline's actor – https://github.com/kean/Nuke/pull/1140
+- Network chunks that wait for the pipeline together are reported in one update, which makes 200 concurrent downloads of 64 chunks 3.3× faster – https://github.com/kean/Nuke/pull/1140
+- NukeUI and the closure-based API keep at most one main-queue block in flight per task, so 50 downloads through `loadData(with:progress:completion:)` finish 5× faster, with 1 progress callback per download instead of 64 – https://github.com/kean/Nuke/pull/1140
 
 ## Nuke 14.0.1
 

@@ -179,6 +179,24 @@ struct SplitMix64: RandomNumberGenerator {
     }
 }
 
+// MARK: - Progress
+
+extension Array where Element: Equatable {
+    /// Returns `true` if the array is what the pipeline reports when the
+    /// values arrive one by one: the chunks that wait for the pipeline
+    /// together are reported together, so some values can be missing, but the
+    /// order is kept and the last one is always there.
+    func isMerged(from values: [Element]) -> Bool {
+        guard last == values.last else { return false }
+        var remaining = values[...]
+        for element in self {
+            guard let index = remaining.firstIndex(of: element) else { return false }
+            remaining = remaining[(index + 1)...]
+        }
+        return true
+    }
+}
+
 // MARK: - Result extension
 
 extension Result {

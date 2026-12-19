@@ -85,6 +85,26 @@ struct ImagePipelineInvalidationTests {
         #expect(pipeline.cache[Test.request] != nil)
     }
 
+    /// Without a delegate, a memory cache hit finishes without visiting the
+    /// actor, so the invalidation has to take effect before `invalidate()`
+    /// returns rather than once it reaches the actor.
+    @Test func memoryCacheHitsFailRightAfterInvalidateReturns() async throws {
+        // Given
+        let pipeline = ImagePipeline {
+            $0.dataLoader = dataLoader
+            $0.imageCache = imageCache
+        }
+        imageCache[Test.request] = Test.container
+
+        // When
+        pipeline.invalidate()
+
+        // Then
+        await #expect(throws: ImagePipeline.Error.pipelineInvalidated) {
+            try await pipeline.image(for: Test.request)
+        }
+    }
+
     @Test func dataRequestsFailAfterInvalidation() async throws {
         // Given
         await invalidate()

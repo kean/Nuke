@@ -180,19 +180,26 @@ extension ImagePipeline {
         progress: (@MainActor @Sendable (ImageResponse?, ImageTask.Progress) -> Void)?,
         completion: @escaping @MainActor @Sendable (Result<ImageResponse, Error>) -> Void
     ) -> ImageTask {
-        makeStartedImageTask(with: request, isDataTask: isDataTask) { event, task in
-            let work: @MainActor @Sendable () -> Void = {
-                // The callback-based API guarantees that after cancellation no
-                // events are called on the callback queue.
-                guard !task.isCancelled else { return }
-                switch event {
-                case .progress(let value): progress?(nil, value)
-                case .preview(let response): progress?(response, task.status.progress)
-                case .finished(let result):
-                    completion(result)
-                }
+        let delivery = MainQueueEventDelivery { event, task in
+            // The callback-based API guarantees that after cancellation no
+            // events are called on the callback queue.
+            guard !task.isCancelled else { return }
+            switch event {
+            case .progress(let value): progress?(nil, value)
+            case .preview(let response): progress?(response, task.status.progress)
+            case .finished(let result):
+                completion(result)
             }
-            DispatchQueue.main.async(execute: work)
+        }
+        return makeStartedImageTask(with: request, isDataTask: isDataTask) { event, task in
+            switch event {
+            case .progress, .preview:
+                // Without a progress handler, only the completion has anywhere to go.
+                guard progress != nil else { return }
+            case .finished:
+                break
+            }
+            delivery.send(event, task: task)
         }
     }
 

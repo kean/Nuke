@@ -170,6 +170,10 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     /// gets the same outcome.
     public var response: ImageResponse {
         get async throws(ImagePipeline.Error) {
+            guard let _task else {
+                // It finished before it was returned, so there is nothing to wait for.
+                return try _status.withLock { $0.result }!.get()
+            }
             let result = await withTaskCancellationHandler {
                 await _task.value
             } onCancel: {
@@ -262,7 +266,9 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     /// read-only from the `response` getter, so it needs no synchronization.
     /// `nonisolated(unsafe)` keeps that unchecked to this one property instead
     /// of `@unchecked Sendable` waiving the check for the whole class.
-    nonisolated(unsafe) var _task: Task<Result<ImageResponse, ImagePipeline.Error>, Never>!
+    ///
+    /// `nil` for a task that finished before it was returned.
+    nonisolated(unsafe) var _task: Task<Result<ImageResponse, ImagePipeline.Error>, Never>?
     @ImagePipelineActor var _continuation: UnsafeContinuation<Result<ImageResponse, ImagePipeline.Error>, Never>?
     @ImagePipelineActor var _isFinished = false
     @ImagePipelineActor var _subscription: TaskSubscription?
@@ -322,6 +328,14 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     }
 
     // MARK: Internals
+
+    /// Finishes a task that the pipeline completes before returning it, on the
+    /// thread that created it. It never visits the actor: no one has the task
+    /// yet, so `cancel()` and the priority find it finished, and there is no
+    /// one to race with. A stream created later replays the result.
+    func _finishBeforeStart(with response: ImageResponse) {
+        _status.withLock { $0.result = .success(response) }
+    }
 
     /// Cancels the task directly from an actor-isolated context, bypassing
     /// the lock and the actor hop used by the public `cancel()` method.
