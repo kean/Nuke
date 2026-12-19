@@ -25,6 +25,7 @@
 *Unreleased*
 
 - Fix a resumed download storing corrupted data in the disk cache when the server responds with a range other than the rest of the file – https://github.com/kean/Nuke/pull/1132
+- Fix processors and thumbnails sized in points producing images at half the resolution on visionOS – https://github.com/kean/Nuke/pull/1134
 
 ## Nuke 14.0.1
 
