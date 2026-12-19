@@ -499,6 +499,17 @@ public struct ImageRequest: CustomStringConvertible, Sendable, ExpressibleByStri
 
     var resource: Resource { ref.resource }
 
+    /// Returns a request that loads the given resource the way this one loads
+    /// its own. A custom ``imageID`` stays behind: it names the image of this
+    /// request, and the caches would file the other image under it.
+    func withResource(_ resource: Resource) -> ImageRequest {
+        var copy = self
+        copy.ref = Container(ref, resource: resource)
+        copy.ref.originalImageID = resource.url?.absoluteString
+        copy.ref.customImageID = nil
+        return copy
+    }
+
     consuming func withProcessors(_ processors: [any ImageProcessing]) -> ImageRequest {
         var request = self
         request.processors = processors
@@ -586,6 +597,27 @@ extension ImageRequest {
             self.processorsIdentity = ref.processorsIdentity
         }
 
+        /// Creates a copy with a different resource, for the rare request that
+        /// needs one: `resource` isn't mutable so that reading it, which every
+        /// load does, involves no exclusivity checks.
+        ///
+        /// It repeats ``init(_:)``, and has to stay in step with it. Sharing
+        /// the code makes every copy of a request pay for one more copy of the
+        /// resource: 8% if ``init(_:)`` delegates to this, and 33% if there is
+        /// one initializer that takes an optional.
+        init(_ ref: Container, resource: Resource) {
+            self.resource = resource
+            self.processors = ref.processors
+            self.priority = ref.priority
+            self.options = ref.options
+            self.originalImageID = ref.originalImageID
+            self.userInfo = ref.userInfo
+            self.customImageID = ref.customImageID
+            self.scale = ref.scale
+            self.thumbnail = ref.thumbnail
+            self.processorsIdentity = ref.processorsIdentity
+        }
+
         private static func makeIdentity(_ processors: [any ImageProcessing]) -> [ImageProcessorID] {
             processors.isEmpty ? [] : processors.map(ImageProcessorID.init)
         }
@@ -596,6 +628,14 @@ extension ImageRequest {
         case urlRequest(URLRequest)
         case data(fetch: @Sendable () async throws -> Data)
         case image(fetch: @Sendable () async throws -> ImageContainer)
+
+        var url: URL? {
+            switch self {
+            case .url(let url): url
+            case .urlRequest(let urlRequest): urlRequest.url
+            case .data, .image: nil
+            }
+        }
 
         var description: String {
             switch self {

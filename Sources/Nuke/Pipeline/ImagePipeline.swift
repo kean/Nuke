@@ -243,8 +243,67 @@ public final class ImagePipeline: Sendable {
         task._node = tasks.append(task)
         imageTaskDidStart(task, isDataTask: isDataTask)
         onTaskStarted?(task)
-        task._subscription = worker.subscribe(priority: task.priority.taskPriority, subscriber: task) { [weak task] in
+        // `nil` if the worker is done already, in which case a task that failed
+        // may have moved on to a fallback, and that's the one to hold on to.
+        if let subscription = worker.subscribe(priority: task.priority.taskPriority, subscriber: task, { [weak task] in
             task?._process($0)
+        }) {
+            task._subscription = consume subscription
+        }
+    }
+
+    // MARK: - Fallbacks
+
+    // A fallback is per image task, above the task graph, for the same reason
+    // the graph can coalesce: the tasks for one image share its load whatever
+    // they fall back to, so none of it is in a key, and each asks the delegate
+    // on its own when the load fails. A fallback is then a load like any other:
+    // it coalesces, and it's cached, under its own keys.
+
+    /// The load of the task's own request failed in a way another request
+    /// could avoid.
+    func imageTask(_ task: ImageTask, didFailWith error: Error) {
+        fallBack(task, from: task.request, after: error, fallbackCount: 0, firstError: error)
+    }
+
+    private func fallBack(_ task: ImageTask, from failedRequest: ImageRequest, after error: Error, fallbackCount: Int, firstError: Error) {
+        let context = FallbackContext(request: task.request, failedRequest: failedRequest, error: error, fallbackCount: fallbackCount)
+        let operation: @ImagePipelineActor @Sendable () async -> Void = {
+            let request = await self.delegate.fallbackRequest(for: context, pipeline: self)
+            // The task can be cancelled while the delegate decides.
+            guard !task._isFinished else { return }
+            guard let request else {
+                return task._finish(.failure(firstError))
+            }
+            self.load(request, for: task, after: error, fallbackCount: fallbackCount + 1, firstError: firstError)
+        }
+        // A delegate that answers without suspending, such as one that leaves
+        // the method out, fails the task before this returns, as it would
+        // without the delegate. Before OS 26, that takes a hop to the actor.
+        if #available(macOS 26.0, iOS 26.0, watchOS 26.0, tvOS 26.0, visionOS 26.0, *) {
+            Task.immediate(operation: operation)
+        } else {
+            Task(operation: operation)
+        }
+    }
+
+    private func load(_ request: ImageRequest, for task: ImageTask, after error: Error, fallbackCount: Int, firstError: Error) {
+        task._diagnostics?.didFallBack(to: request, after: error)
+        let worker = task.isDataTask ? makeTaskLoadData(for: request) : makeTaskLoadImage(for: request)
+        // `nil` if the worker is done already, in which case the task may have
+        // moved on to another fallback, and that's the one to hold on to.
+        if let subscription = worker.subscribe(priority: task.priority.taskPriority, subscriber: task, { [weak task] event in
+            guard let task else { return }
+            guard case let .error(error) = event else {
+                return task._process(event)
+            }
+            if error.isFailureOfSource {
+                self.fallBack(task, from: request, after: error, fallbackCount: fallbackCount, firstError: firstError)
+            } else {
+                task._finish(.failure(firstError))
+            }
+        }) {
+            task._subscription = consume subscription
         }
     }
 

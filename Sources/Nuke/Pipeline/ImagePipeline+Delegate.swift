@@ -61,6 +61,49 @@ extension ImagePipeline {
         @ImagePipelineActor
         func willLoadData(for request: ImageRequest, urlRequest: URLRequest, pipeline: ImagePipeline) async throws -> URLRequest
 
+        /// Returns the request to load in place of one that failed, or `nil`
+        /// to let the task fail.
+        ///
+        /// Use it to load the image from somewhere else when its source fails,
+        /// such as a mirror, or a placeholder that ships with the app:
+        ///
+        /// ```swift
+        /// func fallbackRequest(for context: ImagePipeline.FallbackContext, pipeline: ImagePipeline) async -> ImageRequest? {
+        ///     guard context.fallbackCount == 0, let url = context.request.url else {
+        ///         return nil
+        ///     }
+        ///     return context.makeRequest(url: mirrorURL(for: url))
+        /// }
+        /// ```
+        ///
+        /// A fallback is a load of its own, with its own entries in the caches,
+        /// so a passing failure can't leave a mirror's image, or a placeholder,
+        /// in the place of the real one: every load tries the task's request
+        /// again, and finds the fallback in the caches if it needs it.
+        /// ``ImageTask/request`` stays the same, and ``ImageResponse/request``
+        /// says what was loaded.
+        ///
+        /// The pipeline asks when a load fails in a way that another request
+        /// could avoid: the data couldn't be loaded, came back empty or larger
+        /// than ``ImagePipeline/Configuration-swift.struct/maximumResponseDataSize``,
+        /// or couldn't be decoded. It doesn't ask about a missing entry with
+        /// ``ImageRequest/Options-swift.struct/returnCacheDataDontLoad``, a
+        /// processor that failed, or a cancellation. If the fallback fails too,
+        /// it asks again, until the method returns `nil`, and the task fails
+        /// with the error of its own request.
+        ///
+        /// Tasks that load the same image share its load. When it fails, each
+        /// task asks for a fallback of its own.
+        ///
+        /// The default implementation returns `nil`.
+        ///
+        /// - parameters:
+        ///   - context: The load that failed.
+        ///   - pipeline: The pipeline performing the request.
+        /// - returns: The request to load, or `nil` to fail the task.
+        @ImagePipelineActor
+        func fallbackRequest(for context: ImagePipeline.FallbackContext, pipeline: ImagePipeline) async -> ImageRequest?
+
         // MARK: Caching
 
         /// Returns in-memory image cache for the given request. Return `nil` to prevent cache reads and writes.
@@ -138,6 +181,11 @@ extension ImagePipeline.Delegate {
     @ImagePipelineActor
     public func willLoadData(for request: ImageRequest, urlRequest: URLRequest, pipeline: ImagePipeline) async throws -> URLRequest {
         urlRequest
+    }
+
+    @ImagePipelineActor
+    public func fallbackRequest(for context: ImagePipeline.FallbackContext, pipeline: ImagePipeline) async -> ImageRequest? {
+        nil
     }
 
     public func dataCache(for request: ImageRequest, pipeline: ImagePipeline) -> (any DataCaching)? {

@@ -513,6 +513,23 @@ struct ImageLoaderTests {
         #expect(await first.result.error == .cancelled)
     }
 
+    @Test func loadFallsBackWithoutReportingTheFailure() async throws {
+        // Given a pipeline whose delegate falls back to a mirror
+        let mirrorURL = URL(string: "http://test.com/mirror.jpeg")!
+        let pipeline = self.pipeline.reconfigured(delegate: MockFallbackDelegate(urls: [mirrorURL]))
+        let loader = ImageLoader(pipeline: pipeline)
+        loader.delegate = recorder
+        dataLoader.results[Test.url] = .failure(NSError(domain: "test", code: 42))
+
+        // When
+        let response = try await loader.load(Test.request).response
+
+        // Then the failure of the request isn't reported
+        #expect(recorder.events.filter { $0 != "progress" } == ["started", "finished(success)"])
+        #expect(response.request.url == mirrorURL)
+        #expect(recorder.states.last?.imageContainer != nil)
+    }
+
     @Test func loadingTheSameRequestAfterItFailsLoadsItAgain() async throws {
         // Given
         dataLoader.results[Test.url] = .failure(NSError(domain: "test", code: 42))
