@@ -74,6 +74,39 @@ struct ImagePipelineCoalescingTests {
         #expect(dataLoader.createdTaskCount == 2)
     }
 
+    @Test(arguments: [\URLRequest.allowsCellularAccess, \URLRequest.allowsConstrainedNetworkAccess, \URLRequest.allowsExpensiveNetworkAccess])
+    func noDeduplicationGivenRequestKeptOffNetwork(_ keyPath: WritableKeyPath<URLRequest, Bool> & Sendable) async throws {
+        // A request the system fails in Low Data Mode, or on a cellular or an
+        // expensive network, has no place in a download it lets through, and
+        // neither does the reverse.
+        var urlRequest = URLRequest(url: Test.url)
+        urlRequest[keyPath: keyPath] = false
+        let request1 = ImageRequest(url: Test.url)
+        let request2 = ImageRequest(urlRequest: urlRequest)
+
+        let (task1, task2) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
+            (pipeline.imageTask(with: request1), pipeline.imageTask(with: request2))
+        }
+        _ = try await task1.response
+        _ = try await task2.response
+
+        #expect(dataLoader.createdTaskCount == 2)
+    }
+
+    @Test func requestsKeptOffConstrainedNetworksShareOneDownload() async throws {
+        var urlRequest = URLRequest(url: Test.url)
+        urlRequest.allowsConstrainedNetworkAccess = false
+        let request = ImageRequest(urlRequest: urlRequest)
+
+        let (task1, task2) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
+            (pipeline.imageTask(with: request), pipeline.imageTask(with: request))
+        }
+        _ = try await task1.response
+        _ = try await task2.response
+
+        #expect(dataLoader.createdTaskCount == 1)
+    }
+
     @Test func equivalentRequestsShareOneDownload() async throws {
         let (task1, task2) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
             (pipeline.imageTask(with: Test.request), pipeline.imageTask(with: Test.request))

@@ -115,31 +115,55 @@ struct TaskFetchOriginalDataKey: Hashable {
     private let _hashValue: Int
     private let imageID: String?
     private let cachePolicy: URLRequest.CachePolicy
-    private let allowsCellularAccess: Bool
-    // A request that skips the queue must not join a fetch waiting in it.
-    private let skipsDataLoadingQueue: Bool
+    private let flags: Flags
 
     init(_ request: ImageRequest) {
         self.imageID = request.originalImageID
-        self.skipsDataLoadingQueue = request.options.contains(.skipDataLoadingQueue)
+        var flags: Flags = []
+        if request.options.contains(.skipDataLoadingQueue) {
+            flags.insert(.skipsDataLoadingQueue)
+        }
         switch request.resource {
         case .url, .data, .image:
             self.cachePolicy = .useProtocolCachePolicy
-            self.allowsCellularAccess = true
         case let .urlRequest(urlRequest):
             self.cachePolicy = urlRequest.cachePolicy
-            self.allowsCellularAccess = urlRequest.allowsCellularAccess
+            if !urlRequest.allowsCellularAccess {
+                flags.insert(.noCellularAccess)
+            }
+            if !urlRequest.allowsConstrainedNetworkAccess {
+                flags.insert(.noConstrainedNetworkAccess)
+            }
+            if !urlRequest.allowsExpensiveNetworkAccess {
+                flags.insert(.noExpensiveNetworkAccess)
+            }
         }
+        self.flags = flags
 
         var hasher = Hasher()
         hasher.combine(imageID)
         hasher.combine(cachePolicy)
-        hasher.combine(allowsCellularAccess)
-        hasher.combine(skipsDataLoadingQueue)
+        hasher.combine(flags)
         self._hashValue = hasher.finalize()
     }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(_hashValue)
+    }
+
+    /// The rest of what decides whether a request can join a fetch, in one
+    /// byte. Each is set when a request departs from the default, so most
+    /// requests have none.
+    private struct Flags: OptionSet, Hashable {
+        let rawValue: UInt8
+
+        // The system fails a request kept off a network, in Low Data Mode or
+        // on an expensive or a cellular one, so it must not join a fetch that
+        // is allowed on it, or the other way around.
+        static let noCellularAccess = Flags(rawValue: 1 << 0)
+        static let noConstrainedNetworkAccess = Flags(rawValue: 1 << 1)
+        static let noExpensiveNetworkAccess = Flags(rawValue: 1 << 2)
+        // A request that skips the queue must not join a fetch waiting in it.
+        static let skipsDataLoadingQueue = Flags(rawValue: 1 << 3)
     }
 }
