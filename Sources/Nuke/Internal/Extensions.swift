@@ -96,7 +96,14 @@ final class OneShotGate: Sendable {
         var waiter: UnsafeContinuation<Void, Never>?
     }
 
-    func wait() async {
+    /// Runs on the caller's executor: a plain `async` method would hop to the
+    /// global one and back.
+    nonisolated(nonsending) func wait() async {
+        // The gate is usually open by the time the task runs, and suspending
+        // would cost it a trip through the executor.
+        guard !state.withLock({ $0.isOpen }) else {
+            return
+        }
         await withUnsafeContinuation { continuation in
             let isOpen = state.withLock { state in
                 if !state.isOpen {
