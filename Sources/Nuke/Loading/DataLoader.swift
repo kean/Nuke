@@ -90,10 +90,13 @@ public final class DataLoader: DataLoading, Sendable {
 #if !os(macOS) && !targetEnvironment(macCatalyst)
     private static let cachePath = "com.github.kean.Nuke.Cache"
 #else
+    // A directory of its own inside the app's, as on iOS: `URLCache.shared`
+    // keeps its database in the app's, and sharing it would make the two
+    // caches one store, which clearing either would empty.
     private static let cachePath: String = {
         let cachePaths = NSSearchPathForDirectoriesInDomains(.cachesDirectory, .userDomainMask, true)
         if let cachePath = cachePaths.first, let identifier = Bundle.main.bundleIdentifier {
-            return cachePath.appending("/" + identifier)
+            return cachePath.appending("/" + identifier + "/com.github.kean.Nuke.Cache")
         }
 
         return ""

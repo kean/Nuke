@@ -20,6 +20,12 @@
 
 # Nuke 14
 
+## Nuke 14.0.2
+
+*Unreleased*
+
+- Fix `DataLoader/sharedUrlCache` using the same storage as `URLCache.shared` on macOS, so clearing either one cleared both – https://github.com/kean/Nuke/pull/1137
+
 ## Nuke 14.0.1
 
 *Dec 17, 2026*
