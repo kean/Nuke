@@ -4,6 +4,7 @@
 
 import Testing
 import Foundation
+import os
 @testable import Nuke
 
 /// Tests for the internal memory cache that backs ``ImageCache``. Exercising it
@@ -387,5 +388,78 @@ struct InternalCacheTests {
 
         // Then
         #expect(cache.value(forKey: "key") == "value")
+    }
+
+    // MARK: - Releasing Values
+
+    enum Removal: CaseIterable {
+        case overwrite
+        case overwriteOverEntryCostLimit
+        case eviction
+        case expiration
+        case removeValue
+        case removeAll
+        case trimToCost
+        case trimToCount
+        case loweringTheCostLimit
+    }
+
+    /// Freeing a decoded image takes up to milliseconds, and a reader on any
+    /// other thread would wait for it if it happened under the lock.
+    @Test(arguments: Removal.allCases)
+    func removedValueIsReleasedOutsideTheLock(_ removal: Removal) {
+        // Given
+        let cache = Cache<String, ReleaseProbe>(costLimit: 1000, countLimit: 1)
+        let releases = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+        let ttl: TimeInterval? = removal == .expiration ? -1 : nil
+        cache.set(ReleaseProbe(cache: cache, releases: releases), forKey: "a", cost: 10, ttl: ttl)
+
+        // When
+        switch removal {
+        case .overwrite:
+            cache.set(ReleaseProbe(), forKey: "a", cost: 10)
+        case .overwriteOverEntryCostLimit:
+            cache.set(ReleaseProbe(), forKey: "a", cost: 1000)
+        case .eviction:
+            cache.set(ReleaseProbe(), forKey: "b", cost: 10)
+        case .expiration:
+            #expect(cache.value(forKey: "a") == nil)
+        case .removeValue:
+            #expect(cache.removeValue(forKey: "a") != nil)
+        case .removeAll:
+            cache.removeAllCachedValues()
+        case .trimToCost:
+            cache.trim(toCost: 0)
+        case .trimToCount:
+            cache.trim(toCount: 0)
+        case .loweringTheCostLimit:
+            cache.conf.costLimit = 0
+        }
+
+        // Then the value was released, and another thread could read the cache
+        #expect(releases.withLock { $0 } == [false])
+    }
+}
+
+/// When it's released, reads the cache from another thread to find out
+/// whether the releasing thread holds the cache's lock.
+private final class ReleaseProbe: @unchecked Sendable {
+    private weak var cache: Cache<String, ReleaseProbe>?
+    private let releases: OSAllocatedUnfairLock<[Bool]>?
+
+    init(cache: Cache<String, ReleaseProbe>? = nil, releases: OSAllocatedUnfairLock<[Bool]>? = nil) {
+        self.cache = cache
+        self.releases = releases
+    }
+
+    deinit {
+        guard let cache, let releases else { return }
+        let semaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            _ = cache.totalCount
+            semaphore.signal()
+        }
+        let isLockHeld = semaphore.wait(timeout: .now() + 1) == .timedOut
+        releases.withLock { $0.append(isLockHeld) }
     }
 }

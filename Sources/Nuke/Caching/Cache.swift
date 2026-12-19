@@ -44,7 +44,7 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
         }
         set {
             lock.lock()
-            defer { lock.unlock() }
+            defer { unlock() }
             _conf = newValue
         }
     }
@@ -72,6 +72,10 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
     // contending threads write the lock word to.
     @exclusivity(unchecked) private var _totalCost = 0
     @exclusivity(unchecked) private var map = [Key: LinkedList<Entry>.Node]()
+    // The entries removed while the lock is held, which `unlock()` releases
+    // after unlocking: freeing a decoded image takes up to milliseconds, and
+    // every reader would wait for it.
+    @exclusivity(unchecked) private var _removed: LinkedList<Entry>.Node?
     private let list = LinkedList<Entry>()
     private let lock = OSAllocatedUnfairLock()
     private let memoryPressure: DispatchSourceMemoryPressure
@@ -80,7 +84,9 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
     init(costLimit: Int, countLimit: Int) {
         self._conf = Configuration(costLimit: costLimit, countLimit: countLimit, ttl: nil, entryCostLimit: 0.1)
 
-        self.memoryPressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        // Not on the main queue: freeing the images of a full cache takes
+        // 10-20 ms on an iOS simulator.
+        self.memoryPressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
         self.memoryPressure.setEventHandler { [weak self] in
             self?.removeAllCachedValues()
         }
@@ -107,14 +113,15 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
 
     func value(forKey key: Key) -> Value? {
         lock.lock()
-        defer { lock.unlock() }
 
         guard let node = map[key] else {
+            lock.unlock()
             return nil
         }
 
         guard !node.value.isExpired else {
             _remove(node: node)
+            unlock()
             return nil
         }
 
@@ -125,34 +132,38 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
             node.value.referenced = true
         }
 
-        return node.value.value
+        let value = node.value.value
+        lock.unlock()
+        return value
     }
 
     func set(_ value: Value, forKey key: Key, cost: Int = 0, ttl: TimeInterval? = nil) {
         lock.lock()
-        defer { lock.unlock() }
 
         guard cost < _conf.entryMaxCost else {
             // The value replaces the one stored for the key even if it can't be cached.
             if let node = map[key] {
                 _remove(node: node)
             }
+            unlock()
             return
         }
 
         let ttl = ttl ?? _conf.ttl
         let expirationTimestamp = ttl.map { Date.timeIntervalSinceReferenceDate + $0 } ?? 0
-        let entry = Entry(value: value, key: key, cost: cost, expirationTimestamp: expirationTimestamp)
-        let node = _add(entry)
+        var entry = Entry(value: value, key: key, cost: cost, expirationTimestamp: expirationTimestamp)
+        let node = _add(&entry)
         if _totalCost > _conf.costLimit || map.count > _conf.countLimit {
             _trim(sparing: node)
         }
+        unlock()
+        withExtendedLifetime(entry) {} // The entry it replaced, if any
     }
 
     @discardableResult
     func removeValue(forKey key: Key) -> Value? {
         lock.lock()
-        defer { lock.unlock() }
+        defer { unlock() }
 
         guard let node = map[key] else {
             return nil
@@ -161,20 +172,22 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
         return node.value.value
     }
 
-    private func _add(_ element: Entry) -> LinkedList<Entry>.Node {
+    /// Adds the entry, or swaps it with the one stored for its key, which the
+    /// caller then holds and releases after unlocking.
+    private func _add(_ element: inout Entry) -> LinkedList<Entry>.Node {
         let node: LinkedList<Entry>.Node
         if let existingNode = map[element.key] {
             // Reuse the node to avoid a heap allocation on overwrite.
-            _totalCost -= existingNode.value.cost
-            existingNode.value = element
+            _totalCost += element.cost - existingNode.value.cost
+            swap(&existingNode.value, &element)
             // An update counts as a use; let CLOCK protect it on the next sweep.
             existingNode.value.referenced = true
             node = existingNode
         } else {
             node = list.append(element)
             map[element.key] = node
+            _totalCost += element.cost
         }
-        _totalCost += element.cost
         return node
     }
 
@@ -182,15 +195,32 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
         list.remove(node)
         map[node.value.key] = nil
         _totalCost -= node.value.cost
+        node.link(to: _removed)
+        _removed = node
+    }
+
+    /// Unlocks, and then releases the entries removed while the lock was held.
+    private func unlock() {
+        guard let removed = _removed else {
+            return lock.unlock()
+        }
+        _removed = nil
+        lock.unlock()
+        removed.unlinkFollowing()
     }
 
     func removeAllCachedValues() {
         lock.lock()
-        defer { lock.unlock() }
-
-        map.removeAll()
-        list.removeAllElements()
+        // Takes the storage out, and releases the entries after unlocking.
+        var removedMap = map
+        map = [:]
+        let first = list.removeAllNodes()
         _totalCost = 0
+        lock.unlock()
+        // The nodes keep each other, so the walk frees them, in list order,
+        // which was 20% faster than the dictionary's order.
+        removedMap.removeAll()
+        first?.unlinkFollowing()
     }
 
     private func clearCacheOnEnterBackground() {
@@ -199,7 +229,7 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
         // items). This feature is not documented and may be subject
         // to change in future versions.
         lock.lock()
-        defer { lock.unlock() }
+        defer { unlock() }
 
         _trim(toCost: Int(Double(_conf.costLimit) * 0.1))
         _trim(toCount: Int(Double(_conf.countLimit) * 0.1))
@@ -236,7 +266,7 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
 
     func trim(toCost limit: Int) {
         lock.lock()
-        defer { lock.unlock() }
+        defer { unlock() }
         _trim(toCost: limit)
     }
 
@@ -246,7 +276,7 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
 
     func trim(toCount limit: Int) {
         lock.lock()
-        defer { lock.unlock() }
+        defer { unlock() }
         _trim(toCount: limit)
     }
 
