@@ -89,12 +89,12 @@ struct TaskFetchOriginalImageKey: Hashable {
     // the image IDs.
     private let _hashValue: Int
     private let dataLoadKey: TaskFetchOriginalDataKey
-    private let scale: CGFloat
     private let thumbnail: ImageRequest.ThumbnailOptions?
+    private let scale: Float
 
     init(_ request: ImageRequest) {
         self.dataLoadKey = TaskFetchOriginalDataKey(request)
-        self.scale = request.scale
+        self.scale = Float(request.scale)
         self.thumbnail = request.thumbnail
 
         var hasher = Hasher()
