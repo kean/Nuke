@@ -147,17 +147,42 @@ public struct ImageContainer: Sendable {
     private final class Container: @unchecked Sendable {
         var image: PlatformImage
         var type: AssetType?
-        var isPreview: Bool
-        var data: Data?
-        var animation: AnimatedImageSource?
         var userInfo: [UserInfoKey: any Sendable]
+        var isPreview: Bool
+        // Only an animated image has these, so they're kept out of line, in
+        // one immutable box: it saves 16 bytes in every container, which
+        // puts it in a 64-byte allocation instead of an 80-byte one.
+        private var animated: Animated?
+
+        private final class Animated: Sendable {
+            let data: Data?
+            let animation: AnimatedImageSource?
+
+            init(data: Data?, animation: AnimatedImageSource?) {
+                self.data = data
+                self.animation = animation
+            }
+
+            static func make(data: Data?, animation: AnimatedImageSource?) -> Animated? {
+                data == nil && animation == nil ? nil : Animated(data: data, animation: animation)
+            }
+        }
+
+        var data: Data? {
+            get { animated?.data }
+            set { animated = Animated.make(data: newValue, animation: animated?.animation) }
+        }
+
+        var animation: AnimatedImageSource? {
+            get { animated?.animation }
+            set { animated = Animated.make(data: animated?.data, animation: newValue) }
+        }
 
         init(image: PlatformImage, type: AssetType?, isPreview: Bool, data: Data? = nil, animation: AnimatedImageSource? = nil, userInfo: [UserInfoKey: any Sendable]) {
             self.image = image
             self.type = type
             self.isPreview = isPreview
-            self.data = data
-            self.animation = animation
+            self.animated = Animated.make(data: data, animation: animation)
             self.userInfo = userInfo
         }
 
@@ -165,8 +190,7 @@ public struct ImageContainer: Sendable {
             self.image = ref.image
             self.type = ref.type
             self.isPreview = ref.isPreview
-            self.data = ref.data
-            self.animation = ref.animation
+            self.animated = ref.animated
             self.userInfo = ref.userInfo
         }
     }
