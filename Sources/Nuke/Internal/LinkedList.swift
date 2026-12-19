@@ -108,15 +108,17 @@ final class LinkedList<Element> {
     }
 
     func removeAllElements() {
-        // avoid recursive Nodes deallocation
-        var node = first
-        while let next = node?.next {
-            node?.next = nil
-            next.previous = nil
-            node = next
-        }
+        removeAllNodes()?.unlinkFollowing()
+    }
+
+    /// Removes all nodes without releasing them, and returns the first one,
+    /// which keeps the others: call `unlinkFollowing()` on it to release them,
+    /// such as after unlocking a lock.
+    func removeAllNodes() -> Node? {
+        let node = first
         last = nil
         first = nil
+        return node
     }
 
     final class Node {
@@ -126,6 +128,24 @@ final class LinkedList<Element> {
 
         init(value: Element) {
             self.value = value
+        }
+
+        /// Links a node removed from its list to `next`, to chain the removed
+        /// nodes for `unlinkFollowing()` to release later.
+        func link(to next: Node?) {
+            self.next = next
+        }
+
+        /// Unlinks the nodes that follow this one, so that they are released
+        /// one at a time rather than recursively, which could overflow the
+        /// stack.
+        func unlinkFollowing() {
+            var node = self
+            while let next = node.next {
+                node.next = nil
+                next.previous = nil
+                node = next
+            }
         }
     }
 }
