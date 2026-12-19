@@ -27,6 +27,8 @@ let request = ImageRequest(url: url)
 pipeline.cache.removeCachedImage(for: request)
 ```
 
+For a request with processors or a thumbnail, it also removes the original image that the pipeline would make the processed one from.
+
 If you want to keep the image in caches but reload it, you can instruct the pipeline to ignore the cached data.
 
 ```swift

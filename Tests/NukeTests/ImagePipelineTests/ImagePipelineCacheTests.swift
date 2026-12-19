@@ -552,6 +552,53 @@ struct ImagePipelineCacheTests {
         #expect(diskCache.store[dataKey] == nil)
     }
 
+    @Test func removeCachedImageRemovesTheImagesItIsMadeFrom() {
+        // GIVEN the original, and the image with one and with two processors
+        let processors = [MockImageProcessor(id: "1"), MockImageProcessor(id: "2")]
+        let requests = (0...2).map { ImageRequest(url: Test.url, processors: Array(processors.prefix($0))) }
+        let other = ImageRequest(url: Test.url, processors: [MockImageProcessor(id: "3")])
+        for request in requests + [other] {
+            cache.storeCachedImage(Test.container, for: request)
+        }
+
+        // WHEN
+        cache.removeCachedImage(for: requests[2])
+
+        // THEN
+        for request in requests {
+            #expect(memoryCache[cache.makeImageCacheKey(for: request)] == nil)
+            #expect(diskCache.store[cache.makeDataCacheKey(for: request)] == nil)
+        }
+        // THEN the images made with other processors are kept
+        #expect(memoryCache[cache.makeImageCacheKey(for: other)] != nil)
+        #expect(diskCache.store[cache.makeDataCacheKey(for: other)] != nil)
+    }
+
+    /// "Reloading Images" in the docs: the pipeline makes a processed image or
+    /// a thumbnail from the original data, so leaving that data on disk would
+    /// bring the old image back without going to the network.
+    @Test(arguments: [false, true])
+    func removeCachedImageReloadsProcessedImage(isThumbnail: Bool) async throws {
+        // GIVEN a processed image loaded once
+        var request = ImageRequest(url: Test.url, processors: isThumbnail ? [] : [.resize(width: 320, unit: .pixels)])
+        if isThumbnail {
+            request.thumbnail = .init(maxPixelSize: 320)
+        }
+        let old = try await pipeline.image(for: request)
+        #expect(old.sizeInPixels.width == 320)
+
+        // WHEN the image changes on the server, and the app removes it
+        let newData = Test.data(name: "fixture-tiny", extension: "jpeg")
+        let response = URLResponse(url: Test.url, mimeType: "jpeg", expectedContentLength: newData.count, textEncodingName: nil)
+        dataLoader.results[Test.url] = .success((newData, response))
+        cache.removeCachedImage(for: request)
+        let new = try await pipeline.image(for: request)
+
+        // THEN it's downloaded again
+        #expect(dataLoader.createdTaskCount == 2)
+        #expect(new.sizeInPixels.width == 200)
+    }
+
     // MARK: Remove All
 
     @Test func removeAll() {
