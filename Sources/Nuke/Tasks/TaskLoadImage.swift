@@ -32,7 +32,11 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
     /// entry for this request, so the decoded image isn't stored in it again,
     /// as opposed to the original image data that a thumbnail is generated from.
     private func decodeCachedData(_ data: Data, isOwnEntry: Bool) {
-        let context = ImageDecodingContext(request: request, data: data, cacheType: .disk, isAnimatedImageParsingEnabled: pipeline.configuration.isAnimatedImageParsingEnabled)
+        // The entry of a request with processors holds the processed image,
+        // which the thumbnail was taken before: taking it again would shrink
+        // what a processor made larger.
+        let decodingRequest = isOwnEntry && !request.processors.isEmpty ? request.withoutThumbnail() : request
+        let context = ImageDecodingContext(request: decodingRequest, data: data, cacheType: .disk, isAnimatedImageParsingEnabled: pipeline.configuration.isAnimatedImageParsingEnabled)
         guard let decoder = pipeline.delegate.imageDecoder(for: context, pipeline: pipeline) else {
             return didFinishDecoding(with: nil, isFromOwnDiskEntry: isOwnEntry)
         }

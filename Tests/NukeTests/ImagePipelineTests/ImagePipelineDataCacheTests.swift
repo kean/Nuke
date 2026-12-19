@@ -721,10 +721,10 @@ struct ImagePipelineDataCachePolicyTests {
         await pipeline.configuration.imageEncodingQueue.waitUntilAllOperationsAreFinished()
 
         // THEN the original data is stored if any of the requests allows disk
-        // cache writes and, with `.automatic`, any of them has no processors –
-        // not necessarily the same one
-        let isStored = requests.contains { !$0.disablesDiskCacheWrites } &&
-            (policy == .storeOriginalData || requests.contains { !$0.hasProcessor })
+        // cache writes and, with `.automatic`, has no processors
+        let isStored = requests.contains {
+            !$0.disablesDiskCacheWrites && (policy == .storeOriginalData || !$0.hasProcessor)
+        }
         #expect(dataLoader.createdTaskCount == 1)
         #expect(dataCache.containsData(for: Test.url.absoluteString) == isStored)
     }
@@ -859,6 +859,33 @@ struct ImagePipelineDataCachePolicyTests {
 
         // THEN
         #expect(dataCache.containsData(for: "http://test.com/example.jpeg"))
+    }
+
+    /// The entry of a request with processors holds the processed image. The
+    /// thumbnail was taken before the processors ran, and taking it again on
+    /// the way out of the disk cache shrank what a processor made larger.
+    @Test(arguments: [ImagePipeline.DataCachePolicy.automatic, .storeAll, .storeEncodedImages])
+    func processedThumbnailIsReadFromDiskAsStored(_ policy: ImagePipeline.DataCachePolicy) async throws {
+        // GIVEN a thumbnail, and a processor that makes it larger
+        let pipeline = ImagePipeline {
+            $0.dataLoader = dataLoader
+            $0.dataCache = dataCache
+            $0.imageCache = nil
+            $0.dataCachePolicy = policy
+        }
+        let resize = ImageProcessors.Resize(size: CGSize(width: 200, height: 200), unit: .pixels, contentMode: .aspectFit, upscale: true)
+        var request = ImageRequest(url: Test.url, processors: [resize])
+        request.thumbnail = .init(maxPixelSize: 100)
+        let first = try await pipeline.image(for: request)
+        await pipeline.configuration.imageEncodingQueue.waitUntilAllOperationsAreFinished()
+        #expect(first.sizeInPixels == CGSize(width: 200, height: 150))
+
+        // WHEN it's loaded again, from the disk cache
+        let second = try await pipeline.image(for: request)
+
+        // THEN
+        #expect(dataLoader.createdTaskCount == 1)
+        #expect(second.sizeInPixels == first.sizeInPixels)
     }
 
     // MARK: - Thumbnail + Original Data Reuse
