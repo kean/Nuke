@@ -96,13 +96,27 @@ extension ImagePipeline.Cache {
         }
     }
 
-    /// Removes the image from all caches.
+    /// Removes the image from all caches, along with the images the pipeline
+    /// would make it from: the original, and the image with each of the
+    /// processors before the last one applied. The next load of the request
+    /// downloads it again.
     public func removeCachedImage(for request: ImageRequest, caches: Caches = [.all]) {
-        if caches.contains(.memory) {
-            removeCachedImageFromMemoryCache(for: request)
+        var request = request
+        while true {
+            if caches.contains(.memory) {
+                removeCachedImageFromMemoryCache(for: request)
+            }
+            if caches.contains(.disk) {
+                removeCachedData(for: request)
+            }
+            guard !request.processors.isEmpty else {
+                break
+            }
+            request.processors.removeLast()
         }
-        if caches.contains(.disk) {
-            removeCachedData(for: request)
+        // A thumbnail is made from the original data
+        if request.thumbnail != nil, caches.contains(.disk) {
+            removeCachedData(for: request.withoutThumbnail())
         }
     }
 
