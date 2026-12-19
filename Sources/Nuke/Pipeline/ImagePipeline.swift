@@ -52,15 +52,15 @@ public final class ImagePipeline: Sendable {
     private let tasksFetchOriginalImage: TaskPool<TaskFetchOriginalImageKey, ImageResponse, Error>
     private let tasksFetchOriginalData: TaskPool<TaskFetchOriginalDataKey, (Data, URLResponse?), Error>
 
-    private(set) var isInvalidated = false
-
-    nonisolated private var nextTaskID: UInt64 {
-        _nextTaskID.withLock { value in
-            value += 1
-            return value
-        }
+    /// Set as soon as ``invalidate()`` is called, not once it reaches the
+    /// actor: a memory cache hit finishes without visiting the actor, and a
+    /// request made after the call must still fail.
+    nonisolated var isInvalidated: Bool {
+        _state.withLock { $0.isInvalidated }
     }
-    nonisolated private let _nextTaskID = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+
+    /// Every task creation reads both, so they share a lock.
+    nonisolated private let _state = OSAllocatedUnfairLock<(lastTaskID: UInt64, isInvalidated: Bool)>(initialState: (0, false))
 
     /// Records the diagnostics. `nil` unless
     /// ``Configuration-swift.struct/isDiagnosticsEnabled`` or
@@ -131,9 +131,12 @@ public final class ImagePipeline: Sendable {
     /// Invalidates the pipeline and cancels all outstanding tasks. Any new
     /// requests will immediately fail with ``ImagePipeline/Error/pipelineInvalidated`` error.
     nonisolated public func invalidate() {
+        let isInvalidating: Bool = _state.withLock {
+            defer { $0.isInvalidated = true }
+            return !$0.isInvalidated
+        }
+        guard isInvalidating else { return }
         Task { @ImagePipelineActor in
-            guard !self.isInvalidated else { return }
-            self.isInvalidated = true
             while let node = self.tasks.first {
                 self.imageTaskCancelCalled(node.value)
             }
@@ -203,10 +206,26 @@ public final class ImagePipeline: Sendable {
     // MARK: - ImageTask (Internal)
 
     nonisolated func makeStartedImageTask(with request: ImageRequest, isDataTask: Bool = false, isPrefetch: Bool = false, onEvent: (@Sendable (ImageTask.Event, ImageTask) -> Void)? = nil) -> ImageTask {
+        let (taskID, isInvalidated) = _state.withLock {
+            $0.lastTaskID += 1
+            return ($0.lastTaskID, $0.isInvalidated)
+        }
         // The creation time is the one thing the diagnostics read off the actor.
-        let task = ImageTask(taskID: nextTaskID, request: request, isDataTask: isDataTask, isPrefetch: isPrefetch, pipeline: self, onEvent: onEvent, createdAt: recorder?.now)
+        let task = ImageTask(taskID: taskID, request: request, isDataTask: isDataTask, isPrefetch: isPrefetch, pipeline: self, onEvent: onEvent, createdAt: recorder?.now)
         // Important to call it before `imageTaskStartCalled`
         imageTaskCreated(task, isDataTask: isDataTask)
+        // A memory cache hit has nothing to wait for. Through the async/await
+        // API, it finishes here, on the caller's thread, instead of queuing on
+        // the actor behind every other task, so the hits don't serialize with
+        // each other. The rest gain nothing from it: NukeUI, NukeExtensions,
+        // and the prefetcher look the image up themselves before they start a
+        // task, and a delegate or the diagnostics follow every task through
+        // the actor.
+        if onEvent == nil, !isPrefetch, !isDataTask, isDefaultDelegate, recorder == nil, !isInvalidated,
+           let container = cache[request], !container.isPreview {
+            task._finishBeforeStart(with: ImageResponse(container: container, request: request, cacheType: .memory))
+            return task
+        }
         task._task = Task { @ImagePipelineActor in
             await withUnsafeContinuation { continuation in
                 task._continuation = continuation
@@ -234,7 +253,6 @@ public final class ImagePipeline: Sendable {
         if let startedAt {
             task._diagnostics?.didStart(at: startedAt)
         }
-        let worker = isDataTask ? makeTaskLoadData(for: task.request) : makeTaskLoadImage(for: task.request)
         // Important: the task has to be registered and reported as started
         // _before_ it subscribes to the worker. The worker can finish the task
         // synchronously (memory cache hit, local resource, and other paths that
@@ -244,6 +262,18 @@ public final class ImagePipeline: Sendable {
         task._node = tasks.append(task)
         imageTaskDidStart(task, isDataTask: isDataTask)
         onTaskStarted?(task)
+        // A memory cache hit needs none of the task graph. With the
+        // diagnostics on, `TaskLoadImage` records the lookup.
+        var isMemoryCacheMiss = false
+        if !isDataTask, recorder == nil {
+            let container = cache[task.request]
+            if let container, !container.isPreview {
+                let response = ImageResponse(container: container, request: task.request, cacheType: .memory)
+                return task._process(.value(response, isCompleted: true))
+            }
+            isMemoryCacheMiss = container == nil
+        }
+        let worker = isDataTask ? makeTaskLoadData(for: task.request) : makeTaskLoadImage(for: task.request, isMemoryCacheMiss: isMemoryCacheMiss)
         task._subscription = worker.subscribe(priority: task.priority.taskPriority, subscriber: task) { [weak task] in
             task?._process($0)
         }
@@ -301,9 +331,14 @@ public final class ImagePipeline: Sendable {
     // and `loadData()` with the same request, only one `TaskFetchOriginalImageData`
     // is created. The work is split between tasks to minimize any duplicated work.
 
-    func makeTaskLoadImage(for request: ImageRequest) -> AsyncTask<ImageResponse, Error>.Publisher {
+    /// - parameter isMemoryCacheMiss: `true` if the caller found nothing in the
+    /// memory cache in this same job on the actor, so a new task doesn't look
+    /// again. A task already in the pool has looked for itself.
+    func makeTaskLoadImage(for request: ImageRequest, isMemoryCacheMiss: Bool = false) -> AsyncTask<ImageResponse, Error>.Publisher {
         tasksLoadImage.publisherForKey(TaskLoadImageKey(request)) {
-            TaskLoadImage(self, request, kind: .loadImage)
+            let task = TaskLoadImage(self, request, kind: .loadImage)
+            task.isMemoryCacheMiss = isMemoryCacheMiss
+            return task
         }
     }
 

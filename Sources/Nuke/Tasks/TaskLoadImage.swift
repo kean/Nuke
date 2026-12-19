@@ -10,8 +10,11 @@ import Foundation
 /// The coalescing for image processing is implemented on demand (extends the
 /// scenarios in which coalescing can kick in).
 final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
+    /// Set when the pipeline has just looked the request up and found nothing.
+    var isMemoryCacheMiss = false
+
     override func start() {
-        if let container = lookUpCachedImage(for: request) {
+        if !isMemoryCacheMiss, let container = lookUpCachedImage(for: request) {
             let response = ImageResponse(container: container, request: request, cacheType: .memory)
             send(value: response, isCompleted: !container.isPreview)
             if !container.isPreview {

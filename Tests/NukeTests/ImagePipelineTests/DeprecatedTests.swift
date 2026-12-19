@@ -48,6 +48,31 @@ struct DeprecationTests {
         #expect(resultInsideCallback.value?.isSuccess == true)
     }
 
+    /// A memory cache hit skips the task graph, but the completion still
+    /// waits for the main queue, as it always has.
+    @Test @MainActor func loadImageCompletesLaterOnMemoryCacheHit() async {
+        // Given
+        let imageCache = MockImageCache()
+        imageCache[Test.request] = Test.container
+        let pipeline = ImagePipeline {
+            $0.dataLoader = dataLoader
+            $0.imageCache = imageCache
+        }
+
+        // When
+        let isCompleted = Ref(false)
+        let result: Result<ImageResponse, ImagePipeline.Error> = await withCheckedContinuation { continuation in
+            pipeline.loadImage(with: Test.request) { result in
+                isCompleted.value = true
+                continuation.resume(returning: result)
+            }
+            #expect(!isCompleted.value)
+        }
+
+        // Then
+        #expect(result.value?.cacheType == .memory)
+    }
+
     @Test func loadImageCompletionOnMainThread() async {
         dataLoader.isSuspended = true
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

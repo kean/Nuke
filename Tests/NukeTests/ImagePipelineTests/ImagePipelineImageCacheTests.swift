@@ -193,7 +193,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == .disk)
 
         // THEN
-        #expect(imageCache.readCount == 1)
+        #expect(imageCache.readCount == 2) // Processed, before and after the hop to the actor
         #expect(imageCache.writeCount == 1) // Initial write
         #expect(dataCache.readCount == 1)
         #expect(dataCache.writeCount == 1) // Initial write
@@ -210,7 +210,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == .disk)
 
         // THEN
-        #expect(imageCache.readCount == 1)
+        #expect(imageCache.readCount == 2) // Processed, before and after the hop to the actor
         #expect(imageCache.writeCount == 2) // Initial write
         #expect(imageCache[request] != nil)
         #expect(imageCache[intermediateRequest] != nil)
@@ -229,7 +229,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == .memory)
 
         // THEN
-        #expect(imageCache.readCount == 2) // Processed + intermediate
+        #expect(imageCache.readCount == 3) // Processed (twice) + intermediate
         #expect(imageCache.writeCount == 2) // Initial write
         #expect(imageCache[request] != nil)
         #expect(imageCache[intermediateRequest] != nil)
@@ -249,7 +249,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == .memory)
 
         // THEN
-        #expect(imageCache.readCount == 2) // Processed + intermediate
+        #expect(imageCache.readCount == 3) // Processed (twice) + intermediate
         #expect(imageCache.writeCount == 3) // Initial write + write processed
         #expect(imageCache[originalRequest] != nil)
         #expect(imageCache[request] != nil)
@@ -269,7 +269,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == .memory)
 
         // THEN
-        #expect(imageCache.readCount == 3) // Processed + intermediate + original
+        #expect(imageCache.readCount == 4) // Processed (twice) + intermediate + original
         #expect(imageCache.writeCount == 2) // Processed + original
         #expect(imageCache[originalRequest] != nil)
         #expect(imageCache[request] != nil)
@@ -288,7 +288,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == .disk)
 
         // THEN
-        #expect(imageCache.readCount == 3) // Processed + intermediate + original
+        #expect(imageCache.readCount == 4) // Processed (twice) + intermediate + original
         #expect(imageCache.writeCount == 1) // Processed
         #expect(imageCache[request] != nil)
         #expect(dataCache.readCount == 3) // "1" + "2" + original
@@ -312,7 +312,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == .disk)
 
         // THEN
-        #expect(imageCache.readCount == 1)
+        #expect(imageCache.readCount == 2) // Before and after the hop to the actor
         #expect(imageCache.writeCount == 1)
         #expect(dataCache.readCount == 1)
         #expect(dataCache.writeCount == 0)
@@ -334,7 +334,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == nil)
 
         // THEN
-        #expect(imageCache.readCount == 3) // Processed + intermediate + original
+        #expect(imageCache.readCount == 4) // Processed (twice) + intermediate + original
         #expect(imageCache.writeCount == 1) // Processed
         #expect(imageCache[request] != nil)
         #expect(dataCache.readCount == 0) // Processed + original
@@ -351,7 +351,7 @@ struct ImagePipelineCacheLayerPriorityTests {
         #expect(response.cacheType == nil)
 
         // THEN
-        #expect(imageCache.readCount == 3) // Processed + intermediate + original
+        #expect(imageCache.readCount == 4) // Processed (twice) + intermediate + original
         #expect(imageCache.writeCount == 1) // Processed
         #expect(imageCache[request] != nil)
         #expect(dataCache.readCount == 3) // "1" + "2" + original
