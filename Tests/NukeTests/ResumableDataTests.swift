@@ -51,6 +51,44 @@ struct ResumableDataTests {
         #expect(!ResumableData.isResumedResponse(_makeResponse(statusCode: 404)))
     }
 
+    // MARK: - Content Range
+
+    @Test func parsingContentRange() {
+        #expect(ContentRange("bytes 1000-1999/2000") == ContentRange(start: 1000, end: 1999, total: 2000))
+        #expect(ContentRange("bytes 0-0/1") == ContentRange(start: 0, end: 0, total: 1))
+        #expect(ContentRange("bytes 1000-1999/*") == ContentRange(start: 1000, end: 1999, total: nil))
+    }
+
+    @Test(arguments: [
+        "", "bytes", "bytes 1000-1999", "items 1000-1999/2000", "bytes */2000",
+        "bytes 1999-1000/2000", "bytes 1000-2000/2000", "bytes -1000/2000", "bytes 1000-/2000"
+    ])
+    func parsingInvalidContentRange(_ value: String) {
+        #expect(ContentRange(value) == nil)
+    }
+
+    @Test func offsetOfPartialContent() throws {
+        // GIVEN 1000 bytes of a 2000-byte resource
+        let data = try #require(ResumableData(response: _makeResponse(headers: [
+            "Accept-Ranges": "bytes",
+            "Content-Length": "2000",
+            "ETag": "1234"
+        ]), data: _data))
+        func response(_ contentRange: String?) -> URLResponse {
+            _makeResponse(statusCode: 206, headers: contentRange.map { ["Content-Range": $0] } ?? [:])
+        }
+
+        // The rest of it, or all of it
+        #expect(data.offset(of: response("bytes 1000-1999/2000")) == 1000)
+        #expect(data.offset(of: response("bytes 1000-1999/*")) == 1000)
+        #expect(data.offset(of: response("bytes 0-1999/2000")) == 0)
+
+        // Anything else
+        #expect(data.offset(of: response("bytes 1000-1499/2000")) == nil)
+        #expect(data.offset(of: response("bytes 500-1999/2000")) == nil)
+        #expect(data.offset(of: response(nil)) == nil)
+    }
+
     // MARK: - Creation (Positive)
 
     @Test func createWithETag() {
