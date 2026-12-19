@@ -20,6 +20,13 @@
 
 # Nuke 14
 
+## Nuke 14.0.2
+
+*Unreleased*
+
+- Fix a thumbnail request with processors returning a smaller image when read from the disk cache – https://github.com/kean/Nuke/pull/1136
+- Fix `ImagePipeline/DataCachePolicy/automatic` storing the original data when, of the requests sharing a download, one disabled disk cache writes and another had processors – https://github.com/kean/Nuke/pull/1136
+
 ## Nuke 14.0.1
 
 *Dec 17, 2026*

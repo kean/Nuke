@@ -412,21 +412,21 @@ extension AsyncPipelineTask where Value == (Data, URLResponse?) {
     }
 
     private func shouldStoreDataInDiskCache() -> Bool {
-        guard containsImageTask(where: { !$0.request.options.contains(.disableDiskCacheWrites) }) else {
-            return false
-        }
         guard !(request.url?.isLocalResource ?? false) else {
             return false
         }
         switch pipeline.configuration.dataCachePolicy {
         case .automatic:
-            return containsImageTask { $0.request.processors.isEmpty }
-        case .storeOriginalData:
-            return true
+            // Asked of each request at once: one request can allow the writes
+            // and another use the original data, and that's neither of them
+            // asking for it to be stored.
+            return containsImageTask {
+                !$0.request.options.contains(.disableDiskCacheWrites) && $0.request.processors.isEmpty
+            }
+        case .storeOriginalData, .storeAll:
+            return containsImageTask { !$0.request.options.contains(.disableDiskCacheWrites) }
         case .storeEncodedImages:
             return false
-        case .storeAll:
-            return true
         }
     }
 }
