@@ -20,6 +20,12 @@
 
 # Nuke 14
 
+## Nuke 14.0.2
+
+*Unreleased*
+
+- Fix `ImagePipeline/Cache-swift.struct/removeCachedImage(for:caches:)` leaving the original image of a request with processors or a thumbnail on disk, so the next load didn't download it again – https://github.com/kean/Nuke/pull/1135
+
 ## Nuke 14.0.1
 
 *Dec 17, 2026*
