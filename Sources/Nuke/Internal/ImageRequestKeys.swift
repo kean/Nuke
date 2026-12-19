@@ -116,6 +116,10 @@ struct TaskFetchOriginalDataKey: Hashable {
     private let imageID: String?
     private let cachePolicy: URLRequest.CachePolicy
     private let allowsCellularAccess: Bool
+    // A request the system fails in Low Data Mode, or on an expensive network,
+    // must not join a fetch it lets through, or the other way around.
+    private let allowsConstrainedNetworkAccess: Bool
+    private let allowsExpensiveNetworkAccess: Bool
     // A request that skips the queue must not join a fetch waiting in it.
     private let skipsDataLoadingQueue: Bool
 
@@ -126,9 +130,13 @@ struct TaskFetchOriginalDataKey: Hashable {
         case .url, .data, .image:
             self.cachePolicy = .useProtocolCachePolicy
             self.allowsCellularAccess = true
+            self.allowsConstrainedNetworkAccess = true
+            self.allowsExpensiveNetworkAccess = true
         case let .urlRequest(urlRequest):
             self.cachePolicy = urlRequest.cachePolicy
             self.allowsCellularAccess = urlRequest.allowsCellularAccess
+            self.allowsConstrainedNetworkAccess = urlRequest.allowsConstrainedNetworkAccess
+            self.allowsExpensiveNetworkAccess = urlRequest.allowsExpensiveNetworkAccess
         }
 
         var hasher = Hasher()
@@ -136,6 +144,10 @@ struct TaskFetchOriginalDataKey: Hashable {
         hasher.combine(cachePolicy)
         hasher.combine(allowsCellularAccess)
         hasher.combine(skipsDataLoadingQueue)
+        if !allowsConstrainedNetworkAccess || !allowsExpensiveNetworkAccess { // Few requests, and the rest skip the work
+            hasher.combine(allowsConstrainedNetworkAccess)
+            hasher.combine(allowsExpensiveNetworkAccess)
+        }
         self._hashValue = hasher.finalize()
     }
 
