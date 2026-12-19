@@ -617,7 +617,7 @@ extension CGSize {
 }
 
 enum Screen {
-#if os(iOS) || os(tvOS)
+#if os(iOS) || os(tvOS) || os(visionOS)
     /// Returns the current screen scale. Never returns `0`.
     ///
     /// - note: `UITraitCollection.current` is only populated in the contexts
@@ -643,7 +643,7 @@ enum Screen {
     /// the scale of the device regardless of the context, so it's safe to cache.
     static let scale: CGFloat = max(1, WKInterfaceDevice.current().screenScale)
 #else
-    /// Always returns 1.
+    /// Always returns 1 on macOS, where `NSImage` sizes are in points.
     static let scale: CGFloat = 1
 #endif
 }

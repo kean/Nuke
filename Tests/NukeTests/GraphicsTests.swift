@@ -383,6 +383,28 @@ struct GraphicsTests {
         #expect(cgImage.drawn(inCanvasWithSize: CGSize(width: CGFloat.nan, height: 30), orientation: .right) == nil)
     }
 
+#if os(iOS) || os(tvOS) || os(visionOS)
+    // MARK: - Screen Scale
+
+    /// Points are the default unit of the processors and the thumbnails. On
+    /// visionOS, a constant scale of 1 made every image half the resolution
+    /// of the window it is shown in.
+    @MainActor
+    @Test func pointsAreConvertedWithTheDisplayScale() throws {
+        // Given
+        let displayScale = UITraitCollection.current.displayScale
+        try #require(displayScale > 0)
+        #expect(Screen.scale == displayScale)
+
+        // When
+        let processor = ImageProcessors.Resize(size: CGSize(width: 100, height: 100), contentMode: .aspectFit)
+        let output = try #require(processor.process(Test.image))
+
+        // Then
+        #expect(output.sizeInPixels == CGSize(width: 100 * displayScale, height: 75 * displayScale))
+    }
+#endif
+
 #if os(macOS)
     // MARK: - Point Size (AppKit)
 

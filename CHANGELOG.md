@@ -20,6 +20,12 @@
 
 # Nuke 14
 
+## Nuke 14.0.2
+
+*Unreleased*
+
+- Fix processors and thumbnails sized in points producing images at half the resolution on visionOS – https://github.com/kean/Nuke/pull/1134
+
 ## Nuke 14.0.1
 
 *Dec 17, 2026*
