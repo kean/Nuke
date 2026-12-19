@@ -187,15 +187,16 @@ public final class ImagePipeline: Sendable {
     /// delivers the `finished` event of a cancelled task. Unlike
     /// `ImageTask/events`, it doesn't need a stream and a Swift task to read
     /// the events, which adds up in the UI code that starts a load per cell.
+    ///
+    /// The progress updates that arrive faster than the main queue takes them
+    /// are merged, so `onEvent` can skip some of them, but never the last one.
     nonisolated package func imageTask(
         with request: ImageRequest,
         onEvent: @escaping @MainActor @Sendable (ImageTask.Event, ImageTask) -> Void
     ) -> ImageTask {
-        makeStartedImageTask(with: request) { event, task in
-            let work: @MainActor @Sendable () -> Void = {
-                onEvent(event, task)
-            }
-            DispatchQueue.main.async(execute: work)
+        let delivery = MainQueueEventDelivery(onEvent)
+        return makeStartedImageTask(with: request) { event, task in
+            delivery.send(event, task: task)
         }
     }
 
