@@ -20,6 +20,12 @@
 
 # Nuke 14
 
+## Nuke 14.0.2
+
+*Unreleased*
+
+- Fix a crash when awaiting an `ImageTask` from `ImagePipeline/Delegate/imageTaskCreated(_:pipeline:)` – https://github.com/kean/Nuke/pull/1133
+
 ## Nuke 14.0.1
 
 *Dec 17, 2026*
