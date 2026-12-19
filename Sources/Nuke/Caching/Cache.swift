@@ -271,12 +271,36 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
     private struct Entry {
         let value: Value
         let key: Key
-        let cost: Int
         // 0 means "never expires" — saves 8 bytes vs. `Date?` and avoids
         // the optional unwrap on every lookup.
         let expirationTimestamp: TimeInterval
+        // The cost, a count of bytes, with the CLOCK reference bit in its top
+        // bit. A `Bool` of its own made the entry 33 bytes, and the list node
+        // that holds it an 80-byte allocation instead of a 64-byte one.
+        private var costAndReference: UInt
+
+        init(value: Value, key: Key, cost: Int, expirationTimestamp: TimeInterval) {
+            self.value = value
+            self.key = key
+            self.expirationTimestamp = expirationTimestamp
+            self.costAndReference = UInt(cost)
+        }
+
+        var cost: Int { Int(bitPattern: costAndReference & ~Entry.referenceBit) }
+
         // CLOCK reference bit: set on read/update, cleared by the eviction sweep.
-        var referenced: Bool = false
+        var referenced: Bool {
+            get { costAndReference & Entry.referenceBit != 0 }
+            set {
+                if newValue {
+                    costAndReference |= Entry.referenceBit
+                } else {
+                    costAndReference &= ~Entry.referenceBit
+                }
+            }
+        }
+
+        private static var referenceBit: UInt { 1 << (UInt.bitWidth - 1) }
         var isExpired: Bool {
             expirationTimestamp != 0 && expirationTimestamp < Date.timeIntervalSinceReferenceDate
         }
