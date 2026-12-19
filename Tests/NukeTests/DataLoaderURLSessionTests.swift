@@ -61,6 +61,42 @@ struct DataLoaderSessionContractTests {
         #expect(cache.diskCapacity == 150 * 1048576)
     }
 
+#if os(macOS)
+    /// The shared cache used to be in the app's caches directory, where
+    /// `URLCache.shared` keeps its database, so the two were one store, and
+    /// clearing either one cleared both. The two instances keep separate
+    /// state in memory, so one sees the other's writes only once they reach
+    /// the database: hence the polling.
+    @Test func sharedUrlCacheIsSeparateFromTheAppsURLCache() async throws {
+        // Given an image in the shared cache
+        let url = URL(string: "https://example.com/\(UUID().uuidString).jpeg")!
+        let request = URLRequest(url: url)
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
+            "Cache-Control": "max-age=3600",
+            "Content-Type": "image/jpeg",
+            "Content-Length": "\(Test.data.count)"
+        ]))
+        DataLoader.sharedUrlCache.storeCachedResponse(CachedURLResponse(response: response, data: Test.data), for: request)
+        defer { DataLoader.sharedUrlCache.removeCachedResponse(for: request) }
+        await waitUntil { DataLoader.sharedUrlCache.cachedResponse(for: request) != nil }
+
+        // Then the app's cache doesn't have it
+        var isSeenByAppsCache = false
+        for _ in 0..<50 where !isSeenByAppsCache {
+            isSeenByAppsCache = URLCache.shared.cachedResponse(for: request) != nil
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!isSeenByAppsCache)
+
+        // When the app clears its cache
+        URLCache.shared.removeAllCachedResponses()
+        try await Task.sleep(for: .milliseconds(200))
+
+        // Then the image is still there
+        #expect(DataLoader.sharedUrlCache.cachedResponse(for: request) != nil)
+    }
+#endif
+
     // MARK: Requests
 
     /// The range headers that resume a partial download must reach the
