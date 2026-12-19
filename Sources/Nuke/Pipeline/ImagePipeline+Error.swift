@@ -63,6 +63,32 @@ extension ImagePipeline.Error {
         }
     }
 
+    /// Returns `true` if the error is about the source of the image, so another
+    /// request can succeed where this one failed, which is when the pipeline
+    /// asks the delegate for a fallback. The others would repeat: the request
+    /// asked for no loading, the processors are likely the same for a
+    /// fallback, and a cancellation means nobody wants the image.
+    var isFailureOfSource: Bool {
+        switch self {
+        case let .dataLoadingFailed(error):
+            return !(error is CancellationError) && (error as? URLError)?.code != .cancelled
+        case .dataIsEmpty, .decoderNotRegistered, .decodingFailed, .dataDownloadExceededMaximumSize:
+            return true
+        case .dataMissingInCache, .processingFailed, .imageRequestMissing, .pipelineInvalidated, .cancelled:
+            return false
+        }
+    }
+
+    /// Returns `true` if the system kept the request off a network in Low Data
+    /// Mode, which it does to a `URLRequest` with `allowsConstrainedNetworkAccess`
+    /// set to `false`.
+    ///
+    /// See ``ImagePipeline/Delegate-swift.protocol/fallbackRequest(for:pipeline:)``
+    /// to load a smaller image when it happens.
+    public var isConstrainedNetworkFailure: Bool {
+        (dataLoadingError as? URLError)?.networkUnavailableReason == .constrained
+    }
+
     /// The same as ``description``. Without it, `localizedDescription` would
     /// print "The operation couldn't be completed", which says nothing.
     public var errorDescription: String? { description }

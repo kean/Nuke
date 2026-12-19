@@ -66,6 +66,74 @@ final class YourDelegate: NSObject, URLSessionTaskDelegate {
 
 If the data task is terminated when the image is partially loaded (either because of a failure or a cancellation), the next load will resume where the previous one left off. Resumable downloads require the server to support [HTTP Range Requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Range_requests). Both validators are supported: `ETag` and `Last-Modified`. Resumable downloads are enabled by default. You can learn more in ["Resumable Downloads"](https://kean.blog/post/resumable-downloads).
 
+## Fallbacks
+
+To load an image from somewhere else when its own load fails, such as a mirror, or a placeholder that ships with the app, implement ``ImagePipeline/Delegate-swift.protocol/fallbackRequest(for:pipeline:)`` in your pipeline delegate:
+
+```swift
+final class MirrorPipelineDelegate: Sendable {}
+
+extension MirrorPipelineDelegate: ImagePipeline.Delegate {
+    func fallbackRequest(
+        for context: ImagePipeline.FallbackContext,
+        pipeline: ImagePipeline
+    ) async -> ImageRequest? {
+        guard context.fallbackCount == 0,
+              let url = context.request.url,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.host == "cdn.example.com" else {
+            return nil
+        }
+        components.host = "mirror.example.com"
+        return context.makeRequest(url: components.url)
+    }
+}
+
+let pipeline = ImagePipeline(delegate: MirrorPipelineDelegate())
+```
+
+``ImagePipeline/FallbackContext/makeRequest(url:)`` loads the URL with the processors, the thumbnail, the scale, and the options of the task's request. To load something else, such as a placeholder without the processors, return any request:
+
+```swift
+return ImageRequest(id: "placeholder", image: { ImageContainer(image: placeholder) })
+```
+
+The pipeline asks when a load fails in a way that another request could avoid: the data couldn't be loaded, came back empty or larger than ``ImagePipeline/Configuration-swift.struct/maximumResponseDataSize``, or couldn't be decoded. A missing entry with ``ImageRequest/Options-swift.struct/returnCacheDataDontLoad``, a processor that failed, and a cancellation aren't a reason to ask. If the fallback fails too, the pipeline asks again, with ``ImagePipeline/FallbackContext/fallbackCount`` one higher, until the delegate returns `nil`, and the task fails with the error of its own request.
+
+A fallback is a load of its own, with its own entries in the caches, so a passing failure can't leave a mirror's image, or a placeholder, in the place of the real one: every load tries the task's request again, and finds the fallback in the caches when it needs it. It also means that a server that's down makes every load wait for it to fail first. ``ImageTask/request`` stays the same, and ``ImageResponse/request`` says what was loaded.
+
+Tasks that load the same image share its load, and when it fails, each asks for a fallback of its own. To see that a task fell back and why, enable ``ImagePipeline/Configuration-swift.struct/isDiagnosticsEnabled`` and read ``ImageTask/Metrics/fallbacks``.
+
+## Low Data Mode
+
+To load a smaller image when the user turned on Low Data Mode, send the request with `allowsConstrainedNetworkAccess` set to `false`, so that the system fails it before it uses any data:
+
+```swift
+var urlRequest = URLRequest(url: URL(string: "https://images.example.com/photo.jpeg")!)
+urlRequest.allowsConstrainedNetworkAccess = false
+let request = ImageRequest(urlRequest: urlRequest)
+```
+
+Then fall back to the smaller image when ``ImagePipeline/Error/isConstrainedNetworkFailure`` says that's why the request failed:
+
+```swift
+final class LowDataPipelineDelegate: Sendable {}
+
+extension LowDataPipelineDelegate: ImagePipeline.Delegate {
+    func fallbackRequest(
+        for context: ImagePipeline.FallbackContext,
+        pipeline: ImagePipeline
+    ) async -> ImageRequest? {
+        guard context.error.isConstrainedNetworkFailure, let url = context.failedRequest.url else {
+            return nil
+        }
+        return context.makeRequest(url: url.appending(queryItems: [URLQueryItem(name: "w", value: "320")]))
+    }
+}
+```
+
+Only the request of the full image is kept off the network: ``ImagePipeline/FallbackContext/makeRequest(url:)`` makes a request of its own, which leaves the flag at `true`. The full image is still shown if it's in the caches of the pipeline, since reading it takes no data.
+
 ## Custom Networking Layer
 
 If you'd like to use some other networking library or custom code, implement the ``DataLoading`` protocol.
@@ -147,3 +215,9 @@ private struct AlamofireTask: Nuke.Cancellable {
 
 - ``DataLoading``
 - ``DataLoader``
+
+### Fallbacks
+
+- ``ImagePipeline/Delegate-swift.protocol/fallbackRequest(for:pipeline:)``
+- ``ImagePipeline/FallbackContext``
+- ``ImagePipeline/Error/isConstrainedNetworkFailure``

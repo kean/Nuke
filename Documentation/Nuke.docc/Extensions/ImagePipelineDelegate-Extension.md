@@ -6,6 +6,8 @@
 
 - ``dataLoader(for:pipeline:)``
 - ``willLoadData(for:urlRequest:pipeline:)``
+- ``fallbackRequest(for:pipeline:)``
+- ``ImagePipeline/FallbackContext``
 
 ### Decoding and Encoding
 

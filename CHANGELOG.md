@@ -20,6 +20,13 @@
 
 # Nuke 14
 
+## Nuke 14.1.0
+
+*Unreleased*
+
+- Add `ImagePipeline/Delegate-swift.protocol/fallbackRequest(for:pipeline:)` to load another request when a load fails, such as a mirror, a placeholder, or a smaller image in Low Data Mode, with `ImagePipeline/FallbackContext` and `ImagePipeline/Error/isConstrainedNetworkFailure` – https://github.com/kean/Nuke/pull/1102
+- Add `ImageTask/Metrics/fallbacks` – https://github.com/kean/Nuke/pull/1102
+
 ## Nuke 14.0.2
 
 *Unreleased*
