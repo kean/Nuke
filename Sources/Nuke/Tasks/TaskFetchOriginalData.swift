@@ -225,8 +225,18 @@ final class TaskFetchOriginalData: AsyncPipelineTask<(Data, URLResponse?)> {
     private func dataTask(didReceiveResponse response: URLResponse) throws(ImagePipeline.Error) {
         // See if the server confirmed that the resumable data can be used
         if let resumableData, ResumableData.isResumedResponse(response) {
-            data = resumableData.data
-            resumedDataCount = Int64(resumableData.data.count)
+            switch resumableData.offset(of: response) {
+            case 0?:
+                break // The server sent all of it
+            case let offset?:
+                data = resumableData.data
+                resumedDataCount = offset
+            case nil:
+                // The bytes it sent don't go after the saved ones, which are
+                // dropped, so that the next attempt downloads all of it.
+                self.resumableData = nil
+                throw .dataLoadingFailed(error: URLError(.badServerResponse))
+            }
         }
         resumableData = nil // Get rid of resumable data
 

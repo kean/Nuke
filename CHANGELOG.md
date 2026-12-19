@@ -25,6 +25,8 @@
 *Unreleased*
 
 - Fix `ImagePipeline/Cache-swift.struct/removeCachedImage(for:caches:)` leaving the original image of a request with processors or a thumbnail on disk, so the next load didn't download it again – https://github.com/kean/Nuke/pull/1135
+- Fix a resumed download storing corrupted data in the disk cache when the server responds with a range other than the rest of the file – https://github.com/kean/Nuke/pull/1132
+- Fix processors and thumbnails sized in points producing images at half the resolution on visionOS – https://github.com/kean/Nuke/pull/1134
 
 ## Nuke 14.0.1
 
