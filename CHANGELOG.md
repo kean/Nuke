@@ -20,6 +20,12 @@
 
 # Nuke 14
 
+## Nuke 14.0.2
+
+*Unreleased*
+
+- Fix a resumed download storing corrupted data in the disk cache when the server responds with a range other than the rest of the file – https://github.com/kean/Nuke/pull/1132
+
 ## Nuke 14.0.1
 
 *Dec 17, 2026*
