@@ -46,13 +46,27 @@ final class MockRangeServer: DataLoading, @unchecked Sendable {
         get { lock.withLock { _chunkSize } }
         set { lock.withLock { _chunkSize = newValue } }
     }
+    /// If `true`, `serve` sends the first chunk right away, and the rest, from
+    /// another queue, once ``sendHeldBackChunks()`` is called, or after 10
+    /// seconds, so that a test waiting for something that never comes fails
+    /// instead of hanging.
+    var holdsBackChunksAfterTheFirst: Bool {
+        get { lock.withLock { _holdsBackChunks } }
+        set { lock.withLock { _holdsBackChunks = newValue } }
+    }
     var requests: [URLRequest] { lock.withLock { _requests } }
     var cancelCount: Int { lock.withLock { _cancelCount } }
+
+    func sendHeldBackChunks() {
+        heldBackChunks.signal()
+    }
 
     private let lock = NSLock()
     private var _resource: (data: Data, validator: [String: String])
     private var _steps: [Step] = []
     private var _chunkSize = 4096
+    private var _holdsBackChunks = false
+    private let heldBackChunks = DispatchSemaphore(value: 0)
     private var _requests: [URLRequest] = []
     private var _cancelCount = 0
 
@@ -61,9 +75,9 @@ final class MockRangeServer: DataLoading, @unchecked Sendable {
     }
 
     func loadData(with request: URLRequest, didReceiveData: @escaping @Sendable (Data, URLResponse) -> Void, completion: @escaping @Sendable (Error?) -> Void) -> any Cancellable {
-        let (step, (data, validator), chunkSize) = lock.withLock {
+        let (step, (data, validator), chunkSize, holdsBackChunks) = lock.withLock {
             _requests.append(request)
-            return (_steps.isEmpty ? Step.serve : _steps.removeFirst(), _resource, _chunkSize)
+            return (_steps.isEmpty ? Step.serve : _steps.removeFirst(), _resource, _chunkSize, _holdsBackChunks)
         }
         let cancellable = MockRangeServerTask { [weak self] in
             self?.lock.withLock { self?._cancelCount += 1 }
@@ -115,8 +129,21 @@ final class MockRangeServer: DataLoading, @unchecked Sendable {
             completion(URLError(.notConnectedToInternet))
         case .serve, .serveAdvertising:
             let (response, offset) = makeRangeResponse(contentLength: contentLength(for: step))
-            send(offset..<data.count, response)
-            completion(nil)
+            guard holdsBackChunks else {
+                send(offset..<data.count, response)
+                completion(nil)
+                break
+            }
+            let chunks = _createChunks(for: data[offset..<data.count], size: chunkSize)
+            didReceiveData(chunks[0], response)
+            let heldBackChunks = self.heldBackChunks
+            DispatchQueue.global().async {
+                _ = heldBackChunks.wait(timeout: .now() + 10)
+                for chunk in chunks.dropFirst() {
+                    didReceiveData(chunk, response)
+                }
+                completion(nil)
+            }
         }
         return cancellable
     }

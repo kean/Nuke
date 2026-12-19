@@ -10,7 +10,9 @@ import os
 private let maximumReservedCapacity: Int64 = 64 * 1024 * 1024
 
 /// The actor schedules jobs by priority. Buffer callbacks together so a higher-QoS
-/// completion cannot overtake bytes already delivered by the loader.
+/// completion cannot overtake bytes already delivered by the loader. A chunk
+/// that arrives while the earlier ones still wait for the actor joins them,
+/// so a busy actor gets one job per batch instead of one per chunk.
 private struct DataLoadState {
     var firstChunk: (Data, URLResponse)?
     var overflow = ContiguousArray<(Data, URLResponse)>()
@@ -237,28 +239,35 @@ final class TaskFetchOriginalData: AsyncPipelineTask<(Data, URLResponse?)> {
             return batch
         }
         if let (chunk, response) = batch.firstChunk {
-            dataTaskDidReceive(chunk: chunk, response: response)
-        }
-        for (chunk, response) in batch.overflow {
-            dataTaskDidReceive(chunk: chunk, response: response)
+            dataTaskDidReceive(chunk: chunk, response: response, more: batch.overflow)
         }
         if batch.pendingCompletion {
             finishDataLoad(error: batch.error, urlSessionMetrics: batch.metrics)
         }
     }
 
-    private func dataTaskDidReceive(chunk: Data, response: URLResponse) {
+    /// Appends the chunks of one batch, then reports them as one progress
+    /// update: the chunks that waited for the actor together have nothing to
+    /// report in between.
+    private func dataTaskDidReceive(chunk: Data, response: URLResponse, more: ContiguousArray<(Data, URLResponse)>) {
         guard dataLoadContinuation != nil, !isDisposed else { return }
         diagnostics?.recordFirstByte(downloadStage, statusCode: (response as? HTTPURLResponse)?.statusCode)
+        var response = response
         do {
             if urlResponse == nil {
                 try dataTask(didReceiveResponse: response)
             }
             try dataTask(didReceiveData: chunk, response: response)
+            for (chunk, next) in more {
+                try dataTask(didReceiveData: chunk, response: next)
+                response = next
+            }
         } catch {
             dataLoadCancellable?.cancel()
             finishDataLoad(error: error)
+            return
         }
+        dataTaskDidReceiveData(response: response)
     }
 
     private func finishDataLoad(error: Swift.Error?, urlSessionMetrics: URLSessionTaskMetrics? = nil) {
@@ -320,7 +329,7 @@ final class TaskFetchOriginalData: AsyncPipelineTask<(Data, URLResponse?)> {
         return isOverflow ? .max : size
     }
 
-    /// Processes a data chunk. Returns `false` when the size limit is exceeded.
+    /// Appends a data chunk. Throws when the size limit is exceeded.
     private func dataTask(didReceiveData chunk: Data, response: URLResponse) throws(ImagePipeline.Error) {
         // Append data and save response
         if data.isEmpty {
@@ -336,14 +345,17 @@ final class TaskFetchOriginalData: AsyncPipelineTask<(Data, URLResponse?)> {
         if let maximumResponseDataSize = pipeline.configuration.maximumResponseDataSize, data.count > maximumResponseDataSize {
             throw .dataDownloadExceededMaximumSize
         }
+    }
 
-        let progress = TaskProgress(completed: Int64(data.count), total: expectedSize(of: response))
-        send(progress: progress)
+    /// Reports the data received so far.
+    private func dataTaskDidReceiveData(response: URLResponse) {
+        let expectedSize = expectedSize(of: response)
+        send(progress: TaskProgress(completed: Int64(data.count), total: expectedSize))
 
         // If the image hasn't been fully loaded yet, give decoder a chance
         // to decode the data chunk. In case `expectedContentLength` is `0`,
         // progressive decoding doesn't run.
-        guard data.count < expectedSize(of: response) else { return }
+        guard data.count < expectedSize else { return }
         send(value: (data, response))
     }
 

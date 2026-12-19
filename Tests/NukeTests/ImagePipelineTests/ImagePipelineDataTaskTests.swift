@@ -500,11 +500,13 @@ struct ImagePipelineDataTaskTests {
         let response = try await task.response
 
         // THEN
+        // The two chunks are reported separately, or together if the second
+        // one arrives before the pipeline gets to the first
         let total = Int64(data.count)
-        #expect(progress.values == [
-            ImageTask.Progress(completed: total / 2, total: total),
-            ImageTask.Progress(completed: total, total: total)
-        ])
+        #expect([
+            [ImageTask.Progress(completed: total / 2, total: total), ImageTask.Progress(completed: total, total: total)],
+            [ImageTask.Progress(completed: total, total: total)]
+        ].contains(progress.values))
         #expect(previews.count == 0)
         #expect(response.container.data == data)
         #expect(response.urlResponse != nil)
@@ -572,9 +574,35 @@ struct ImagePipelineDataTaskTests {
         }
         let response = try await task.response
 
-        #expect(progress.values == [.init(completed: 1, total: 2), .init(completed: 2, total: 2)])
+        // The two chunks are reported separately, or together if the second
+        // one arrives before the pipeline gets to the first
+        #expect([[.init(completed: 1, total: 2), .init(completed: 2, total: 2)], [.init(completed: 2, total: 2)]].contains(progress.values))
         #expect(response.container.data == Data([1, 2]))
         #expect(dataCache.store[Test.url.absoluteString] == Data([1, 2]))
+    }
+
+    /// The chunks that arrive while the earlier ones still wait for the actor
+    /// join them, and the batch is reported as one progress update.
+    @Test func chunksThatWaitForTheActorTogetherAreReportedTogether() async throws {
+        // GIVEN a loader that delivers every chunk and completes before the
+        // pipeline gets to the first chunk (it calls back on the actor)
+        let chunks = (0..<12).map { Data([UInt8($0)]) }
+        let loader = _ScriptedDataLoader(chunks: chunks, expectedContentLength: chunks.count)
+        let pipeline = ImagePipeline {
+            $0.dataLoader = loader
+            $0.imageCache = nil
+        }
+
+        // WHEN
+        let progress = LockedArray<ImageTask.Progress>()
+        let task = pipeline.makeStartedImageTask(with: Test.request, isDataTask: true) { event, _ in
+            if case .progress(let value) = event { progress.append(value) }
+        }
+        let response = try await task.response
+
+        // THEN
+        #expect(progress.values == [ImageTask.Progress(completed: 12, total: 12)])
+        #expect(response.container.data == Data(chunks.joined()))
     }
 
     @Test func higherPriorityCompletionAfterProcessedPrefix() async throws {

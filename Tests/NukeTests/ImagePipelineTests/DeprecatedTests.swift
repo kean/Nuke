@@ -77,9 +77,10 @@ struct DeprecationTests {
             )
             dataLoader.isSuspended = false
         }
-        #expect(progressValues.value.count == 2)
-        #expect(progressValues.value[0] == (10, 20))
-        #expect(progressValues.value[1] == (20, 20))
+        // The two chunks are reported separately, or together if the second
+        // one arrives before the pipeline gets to the first
+        #expect([[10, 20], [20]].contains(progressValues.value.map(\.0)))
+        #expect(progressValues.value.allSatisfy { $0.1 == 20 })
     }
 
     @Test func loadImageProgressReportsPreviews() async {
@@ -205,9 +206,10 @@ struct DeprecationTests {
             )
             dataLoader.isSuspended = false
         }
-        #expect(progressValues.value.count == 2)
-        #expect(progressValues.value[0] == (10, 20))
-        #expect(progressValues.value[1] == (20, 20))
+        // The two chunks are reported separately, or together if the second
+        // one arrives before the pipeline gets to the first
+        #expect([[10, 20], [20]].contains(progressValues.value.map(\.0)))
+        #expect(progressValues.value.allSatisfy { $0.1 == 20 })
     }
 }
 

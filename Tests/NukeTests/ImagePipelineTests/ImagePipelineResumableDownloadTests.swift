@@ -225,11 +225,11 @@ struct ImagePipelineResumableDownloadTests {
             // Expected failure
         }
 
-        #expect(initialProgress == [
+        #expect(initialProgress.isMerged(from: [
             ImageTask.Progress(completed: 3799, total: 22789),
             ImageTask.Progress(completed: 7598, total: 22789),
             ImageTask.Progress(completed: 11397, total: 22789)
-        ])
+        ]))
 
         // Expect progress closure to continue reporting the progress of the
         // entire download
@@ -240,11 +240,11 @@ struct ImagePipelineResumableDownloadTests {
         }
         _ = try await task2.response
 
-        #expect(remainingProgress == [
+        #expect(remainingProgress.isMerged(from: [
             ImageTask.Progress(completed: 15196, total: 22789),
             ImageTask.Progress(completed: 18995, total: 22789),
             ImageTask.Progress(completed: 22789, total: 22789)
-        ])
+        ]))
     }
 
     @Test func resumedBytesAreReportedInTheMetrics() async throws {
@@ -308,11 +308,15 @@ struct ImagePipelineResumableDownloadTests {
         }
         // The scan is decoded on the queue, and the failure can come first.
 
-        // WHEN the download is resumed with "206 Partial Content"
+        // WHEN the download is resumed with "206 Partial Content", and the
+        // second scan is held back until the first one is decoded, so the two
+        // don't reach the pipeline together
+        server.holdsBackChunksAfterTheFirst = true
         var previews: [ImageResponse] = []
         let task = pipeline.imageTask(with: Test.request)
         for await preview in task.previews {
             previews.append(preview)
+            server.sendHeldBackChunks()
         }
         let response = try await task.response
 

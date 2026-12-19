@@ -108,13 +108,24 @@ struct ImagePipelineTaskDelegateTests {
         await completed.wait()
 
         // Then
-        #expect(delegate.events == [
-            ImageTaskEvent.created,
-            .started,
-            .progressUpdated(completedUnitCount: 10, totalUnitCount: 20),
-            .progressUpdated(completedUnitCount: 20, totalUnitCount: 20),
-            .completed(result: try #require(result))
-        ])
+        // The two chunks are reported separately, or together if the second
+        // one arrives before the pipeline gets to the first
+        let finished = try #require(result)
+        #expect([
+            [
+                ImageTaskEvent.created,
+                .started,
+                .progressUpdated(completedUnitCount: 10, totalUnitCount: 20),
+                .progressUpdated(completedUnitCount: 20, totalUnitCount: 20),
+                .completed(result: finished)
+            ],
+            [
+                ImageTaskEvent.created,
+                .started,
+                .progressUpdated(completedUnitCount: 20, totalUnitCount: 20),
+                .completed(result: finished)
+            ]
+        ].contains(delegate.events))
     }
 
     @Test func cancellationEvents() async {
