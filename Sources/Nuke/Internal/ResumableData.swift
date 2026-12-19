@@ -63,6 +63,64 @@ struct ResumableData: Sendable {
         // "206 Partial Content" (server accepted "If-Range")
         (response as? HTTPURLResponse)?.statusCode == 206
     }
+
+    /// Where the body of a "206 Partial Content" response to the resumed
+    /// request starts in the resource: at the end of the saved bytes, or at
+    /// zero if the server sent all of it. `nil` if it's anything other than
+    /// the rest of the resource, which a server is free to send: some cap an
+    /// open-ended range.
+    func offset(of response: URLResponse) -> Int64? {
+        guard let range = ContentRange(response),
+              range.total.map({ range.end == $0 - 1 }) ?? true else {
+            return nil
+        }
+        return range.start == 0 || range.start == Int64(data.count) ? range.start : nil
+    }
+}
+
+/// The "Content-Range" of a "206 Partial Content" response:
+/// "bytes 1000-1999/2000", or "bytes 1000-1999/*" if the size is unknown.
+struct ContentRange: Equatable {
+    let start: Int64
+    /// Inclusive.
+    let end: Int64
+    let total: Int64?
+}
+
+extension ContentRange {
+    init?(_ response: URLResponse) {
+        guard let value = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range") else {
+            return nil
+        }
+        self.init(value)
+    }
+
+    init?(_ value: String) {
+        let parts = value.split(separator: " ", maxSplits: 1)
+        guard parts.count == 2, parts[0].lowercased() == "bytes" else {
+            return nil
+        }
+        let rangeAndTotal = parts[1].split(separator: "/")
+        guard rangeAndTotal.count == 2 else {
+            return nil
+        }
+        let bounds = rangeAndTotal[0].split(separator: "-")
+        guard bounds.count == 2,
+              let start = Int64(bounds[0]), let end = Int64(bounds[1]),
+              start <= end else {
+            return nil
+        }
+        if rangeAndTotal[1] == "*" {
+            self.total = nil
+        } else {
+            guard let total = Int64(rangeAndTotal[1]), end < total else {
+                return nil
+            }
+            self.total = total
+        }
+        self.start = start
+        self.end = end
+    }
 }
 
 /// Shared cache, uses the same memory pool across multiple pipelines.

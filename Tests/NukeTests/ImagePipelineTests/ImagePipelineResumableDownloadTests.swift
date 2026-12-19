@@ -350,6 +350,47 @@ struct ImagePipelineResumableDownloadTests {
         #expect(progress.values.allSatisfy { $0.total == 22789 })
     }
 
+    /// A server may send a "206 Partial Content" for other bytes than the rest
+    /// of the resource: some cap an open-ended range. Stitched to the resumed
+    /// bytes, they would make a file that is cut short, or broken, and the
+    /// disk cache would keep serving it.
+    @Test(arguments: [
+        MockRangeServer.Step.misrange(10000..<14096),
+        .misrange(5000..<22789),
+        .misrange(10000..<22789, hasContentRange: false)
+    ])
+    func partialContentThatIsNotTheRestFailsTheAttempt(_ step: MockRangeServer.Step) async throws {
+        // GIVEN a download that failed after 10000 bytes
+        server.steps = [.fail(after: 10000), step, .serve]
+        _ = try? await pipeline.data(for: Test.request)
+
+        // WHEN the server answers the resumed request with other bytes
+        await #expect(throws: ImagePipeline.Error.self) {
+            try await pipeline.data(for: Test.request)
+        }
+
+        // THEN nothing is stored, and the next attempt starts from scratch
+        #expect(dataCache.store.isEmpty)
+        let (data, _) = try await pipeline.data(for: Test.request)
+        #expect(server.requests.map { $0.value(forHTTPHeaderField: "Range") } == [nil, "bytes=10000-", nil])
+        #expect(data == Test.data)
+        #expect(dataCache.store[Test.url.absoluteString] == Test.data)
+    }
+
+    @Test func partialContentWithAllOfTheResourceReplacesTheResumedBytes() async throws {
+        // GIVEN a download that failed after 10000 bytes
+        server.steps = [.fail(after: 10000), .misrange(0..<22789)]
+        _ = try? await pipeline.data(for: Test.request)
+
+        // WHEN the server answers the resumed request with all of it
+        let (data, _) = try await pipeline.data(for: Test.request)
+
+        // THEN the resumed bytes aren't put in front of it
+        #expect(server.requests.last?.value(forHTTPHeaderField: "Range") == "bytes=10000-")
+        #expect(data == Test.data)
+        #expect(dataCache.store[Test.url.absoluteString] == Test.data)
+    }
+
     /// Foundation reports a "Content-Length" it can't represent as
     /// `Int64.max`, so adding the resumed bytes to it must not overflow.
     @Test func resumedResponseWithHugeContentLengthExceedsMaximumSize() async throws {

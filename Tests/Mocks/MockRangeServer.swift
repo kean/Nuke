@@ -23,6 +23,10 @@ final class MockRangeServer: DataLoading, @unchecked Sendable {
         case serveAdvertising(contentLength: String)
         /// Ignores the "Range" header and sends the whole resource with "200 OK".
         case ignoreRange
+        /// Answers a "Range" request with "206 Partial Content" for the given
+        /// part of the resource instead of the rest, with a "Content-Range"
+        /// that says so, or none.
+        case misrange(Range<Int>, hasContentRange: Bool = true)
         /// Fails before sending a response.
         case failBeforeResponse
     }
@@ -99,6 +103,13 @@ final class MockRangeServer: DataLoading, @unchecked Sendable {
             didReceiveData(data[0..<count], ok)
         case .ignoreRange:
             send(0..<data.count, ok)
+            completion(nil)
+        case let .misrange(range, hasContentRange):
+            var extra = ["Content-Length": "\(range.count)"]
+            if hasContentRange {
+                extra["Content-Range"] = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(data.count)"
+            }
+            send(range, makeResponse(statusCode: 206, headers: headers(extra)))
             completion(nil)
         case .failBeforeResponse:
             completion(URLError(.notConnectedToInternet))
