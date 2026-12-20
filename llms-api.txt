@@ -156,7 +156,7 @@
 
 - `struct ImageCacheKey: Hashable, Sendable`: An opaque container that acts as a memory cache key.
 - `init(key: String)`
-- `init(request: ImageRequest)`
+- `init(request: borrowing ImageRequest)`
 - `func hash(into hasher: inout Hasher)`
 - `static func == (lhs: ImageCacheKey, rhs: ImageCacheKey) -> Bool`
 
@@ -973,6 +973,7 @@
 - `let bytes: Bytes?`: The bytes of the download the task waited on, if any.
 - `let image: ImageSummary?`: The image the task produced.
 - `let jobs: [ImagePipeline.Diagnostics.Job]`: Every job the task waited on, root first.
+- `init(from decoder: any Decoder) throws`: Decodes the same keys the synthesized decoder would, and rejects a `duration` that isn't a length of time
 - `var createdDate: Date`
 - `var startedDate: Date?`
 - `var endedDate: Date`

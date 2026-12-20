@@ -740,7 +740,7 @@ xcrun simctl spawn booted log stream --predicate 'subsystem == "com.github.kean.
 Here is what a server that sends an error page, a missing image, and a server that can't be reached look like:
 
 ```
-ImageTask #1 · success · 78.5 ms · from network · https://example.com/a.png · 1200×800 · png · 3.7 MB in memory · 70 KB
+ImageTask #1 · success · 78.5 ms · from network · https://example.com/a.png · 1200×800 · png · 3.8 MB in memory · 70 KB
 ImageTask #2 · failure · 2.4 ms · decodingFailed · Failed to decode image data using decoder Nuke.ImageDecoders.Default. Received 60 bytes of text/html (HTTP 200) from https://example.com/b.jpg?…, starting with "<!DOCTYPE html><html><body>Sign".
 ImageTask #3 · failure · 1.1 ms · https://example.com/c.jpg · dataLoadingFailed · Failed to load image data. Underlying error: Response status code was unacceptable: 404.
 ImageTask #4 · failure · 1.5 ms · https://example.com/d.jpg?… · dataLoadingFailed · NSURLErrorDomain -1004
@@ -762,10 +762,13 @@ The URLs in the lines have no query, which can carry a token. `ImageTask.Metrics
 
 ### Inspect a Running Pipeline
 
-A line is logged when a task finishes, so it can't tell you why one hasn't. For that, ask the pipeline. It works with diagnostics off, and it can be done from the debugger, where you can't `await`:
+A line is logged when a task finishes, so it can't tell you why one hasn't. For that, ask the pipeline for a `ImagePipeline.Diagnostics.snapshot()`. It works with diagnostics off:
+
+```swift
+print(await ImagePipeline.shared.diagnostics.snapshot())
+```
 
 ```
-(lldb) po ImagePipeline.shared.diagnostics
 ImagePipeline 7F36CD14 · 3 tasks
   dataLoadingQueue         3/6 running
   imageDecodingQueue       0/2 running
@@ -779,11 +782,7 @@ disk cache: none
   #8 · normal · http://example.com/slow-3.jpg?…
 ```
 
-From code, use `ImagePipeline.Diagnostics.snapshot()`:
-
-```swift
-print(await ImagePipeline.shared.diagnostics.snapshot())
-```
+In the debugger, where you can't `await`, `po ImagePipeline.shared.diagnostics` prints the same report when the program is stopped outside a Swift task: it waits up to two seconds for the pipeline actor. In a Swift task, which includes the debugger stopped in async code, it doesn't wait, and prints what doesn't need the actor: the caches, and the limit of every queue with the ones that are suspended.
 
 A queue at its limit with work pending means the pipeline is busy, and a task waits for a slot. A queue marked `suspended` starts nothing until `TaskQueue.isSuspended` is set back. A queue with free slots and a task that doesn't finish means the task is waiting on the server.
 
@@ -1582,7 +1581,7 @@ j7 loadImage [resize]          67.1 ms  █████████████�
 
 Only `j7` is this task's. `j4`, `j5`, and `j6` are the prefetcher's: the lookups it had already done by the time this task joined print `–` and say `before join`, and the download is charged the 44.4 ms this task waited for rather than the 91.1 ms it ran for. Every attributed duration is clamped to the lifetime of the task, so the records of two tasks that shared a download never add up to more than the download.
 
-While diagnostics are on, the pipeline also sends the tasks, jobs, and stages as `os_signpost` intervals, so the same timeline, across every task at once, can be seen in the os_signpost and Points of Interest instruments. They go to `ImagePipeline.Configuration.signpostLog`; set it to `nil` to record diagnostics without them.
+While diagnostics are on, the pipeline also sends the tasks, jobs, and stages as `os_signpost` intervals, and a memory cache lookup or store as a single event, so the same timeline, across every task at once, can be seen in the os_signpost instrument. They go to `ImagePipeline.Configuration.signpostLog`; set it to `nil` to record diagnostics without them. They're sent whether a tool records them or not, and they're most of what the recording costs.
 
 `ImageTask.Metrics.source` says where the image came from, and it tells a `URLCache` hit apart from a real download – a request the session revalidated and the server answered `304` costs the time of a download and none of the bytes:
 
@@ -2448,7 +2447,7 @@ If progressive decoding is enabled, the pipeline attempts to produce previews as
 
 **Throttling:** The pipeline throttles progressive decoding attempts using `ImagePipeline.Configuration.progressiveDecodingInterval` (default: 0.5s). When data arrives faster than this interval, intermediate chunks are skipped. This prevents excessive decoding work on fast connections.
 
-**Backpressure:** Every preview goes through the same processing and decompression phases as the final image. If a stage can't keep up, the pipeline waits for the current operation to finish before starting the next one. All outstanding progressive operations are canceled when the data is fully downloaded.
+**Backpressure:** Every preview goes through the same processing as the final image, but it isn't decompressed. If a stage can't keep up, the pipeline waits for the current operation to finish before starting the next one. All outstanding progressive operations are canceled when the data is fully downloaded.
 
 ### Error Handling
 
@@ -2621,7 +2620,7 @@ xcrun simctl spawn booted log stream --predicate 'subsystem == "com.github.kean.
 ```
 
 ```
-ImageTask #1 · success · 78.5 ms · from network · https://example.com/a.png · 1200×800 · png · 3.7 MB in memory · 70 KB
+ImageTask #1 · success · 78.5 ms · from network · https://example.com/a.png · 1200×800 · png · 3.8 MB in memory · 70 KB
 ```
 
 Go through the slow screen twice: once on a fresh install, and again after relaunching.
@@ -2654,7 +2653,7 @@ time:  network 93.6 ms (66%) · process 42.5 ms (30%) · cache 0.5 ms · decode 
 | `process`, `decode`, `decompress` | The image is bigger than it needs to be |
 | `queue` | The task waited for a slot. Prefetching, or too many images at once |
 
-`isDiagnosticsEnabled` costs a few microseconds a task, and it sends signposts, so the same stages show up in Instruments under os_signpost. For a task that hangs, `po ImagePipeline.shared.diagnostics` in the debugger prints the queues and the memory cache.
+`isDiagnosticsEnabled` sends signposts too, so the same stages show up in Instruments under os_signpost. It costs a few microseconds a task, on the pipeline actor, and most of that is the signposts, which are sent whether Instruments records them or not: on an M5 Max (Mac Catalyst, a Release build before whole-module optimization, 8 interleaved runs), it added 6.2 µs and 33 allocations to a memory cache hit, and 2.7 µs and 10 allocations with `signpostLog = nil`. `isDiagnosticsLoggingEnabled`, which turns the recording on too, added 6.4 µs on the actor in all, and makes its lines on a queue of its own. `diagnostics.isEnabled = false` pauses the recording, and costs nothing. For a task that hangs, `print(await ImagePipeline.shared.diagnostics.snapshot())` prints the tasks in flight, the queues, and the memory cache.
 
 ### Read the code
 
@@ -3199,7 +3198,7 @@ ImagePipeline.shared = ImagePipeline {
 - On macOS, `isDecompressionEnabled = true` and a delegate's `shouldDecompress` and `decompress` now take effect. Check a delegate shared with iOS.
 - `ImageProcessors.Circle` and `ImageProcessors.RoundedCorners` draw a `border` at the width passed, where 13 drew half of it. If a design gives the width, keep it. Otherwise halve it to keep what shipped, and tell the owner.
 
-Also changed, with nothing to do: `imageDecodingQueue` runs 2 at a time, and the default `DataLoader` sends `ImageRequest.priority` as `URLSessionTask.priority`. The cache keys didn't change, so users keep what's on disk.
+Also changed, with nothing to do: `imageDecodingQueue` runs 2 at a time, and the default `DataLoader` sends `ImageRequest.priority` as `URLSessionTask.priority`. The cache keys didn't change, so users keep what's on disk, except, from 14.0.2, the processed images of `Resize(width:)` and `Resize(height:)`, of a `Tint` or `border` in a color outside sRGB, and on visionOS of any processor sized in points, which load again once.
 
 ### 6. Verify
 
@@ -4034,7 +4033,7 @@ ImageRequest(url: url, processors: [.circle(border: .init(color: .white, width: 
 
 The width is part of the cache key. If you keep it, and your policy stores processed images (`.automatic`, `.storeEncodedImages`, or `.storeAll`), the images Nuke 13 stored keep the thinner border until they're evicted, so a screen can show both.
 
-The cache keys didn't change, so the images your users have on disk survive the update.
+The cache keys didn't change, so the images your users have on disk survive the update, with three exceptions from 14.0.2: the keys of `Resize(width:)` and `Resize(height:)` now say which dimension they fit, a `Tint` or a `border` in a color outside sRGB, such as a P3 red, no longer shares its key with the sRGB color it was clamped to, and on visionOS a size given in points is now converted with the display scale, which changes it. If your policy stores processed images (`.automatic`, `.storeEncodedImages`, or `.storeAll`), those are loaded again once. The original data isn't affected.
 
 ### `localizedDescription` Describes the Failure
 
