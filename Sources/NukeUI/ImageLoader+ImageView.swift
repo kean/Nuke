@@ -44,6 +44,9 @@ extension ImageLoader {
     ///
     /// The load uses the loader attached to the image view (see
     /// ``loader(for:)``), so it cancels the previous load into the same view.
+    /// The loader keeps the `presentation` until the next load into the view,
+    /// so a ``reset()`` of the loader clears the image view, and a
+    /// ``reload()`` displays its load.
     ///
     /// - parameters:
     ///   - request: The image request. A `nil` request displays the failure
@@ -62,7 +65,9 @@ extension ImageLoader {
         presentation: Presentation = Presentation(),
         pipeline: ImagePipeline? = nil
     ) -> Handle {
-        load(request, into: imageView, pipeline: pipeline) { imageView, state in
+        // Unlike a `render` closure, the presentation is kept after the load
+        // ends: it captures nothing of the caller's but a custom transition.
+        load(request, into: imageView, pipeline: pipeline, keepsRender: true) { imageView, state in
             presentation.render(state, in: imageView)
         }
     }
@@ -114,6 +119,10 @@ extension ImageLoader {
 
             /// A custom transition. The closure displays the image, and
             /// animates it.
+            ///
+            /// The loader of the image view keeps the presentation until the
+            /// next load into the view, and the closure with it, so capture
+            /// the object that owns the image view weakly.
             public static func custom(_ closure: @escaping @MainActor @Sendable (_PlatformImageView, ImageContainer) -> Void) -> Transition {
                 Transition(style: .custom(closure))
             }

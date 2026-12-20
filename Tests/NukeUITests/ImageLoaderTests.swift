@@ -1139,6 +1139,90 @@ struct ImageLoaderTests {
         let task = try #require(handle?.task)
         #expect(task.isCancelled)
     }
+
+    /// A view controller that renders into its own image view: the target
+    /// keeps its loader, so a loader that kept `render` would keep the view
+    /// controller too.
+    @Test func loadIntoObjectReleasesTheClosureWhenTheLoadFinishes() async throws {
+        // Given
+        weak var weakOwner: Owner?
+        do {
+            let owner = Owner()
+            weakOwner = owner
+
+            // When
+            _ = try await ImageLoader.load(Test.request, into: owner.target, pipeline: pipeline) { _, state in
+                owner.events.append(state.event.tag)
+            }.response
+            #expect(owner.events.filter { $0 != "progress" } == ["started", "finished(success)"])
+        }
+
+        // Then
+        #expect(weakOwner == nil)
+    }
+
+    @Test func loadIntoObjectReleasesTheClosureWhenTheLoadIsCancelled() {
+        // Given
+        dataLoader.isSuspended = true
+        weak var weakOwner: Owner?
+        do {
+            let owner = Owner()
+            weakOwner = owner
+            ImageLoader.load(Test.request, into: owner.target, pipeline: pipeline) { _, state in
+                owner.events.append(state.event.tag)
+            }
+
+            // When
+            ImageLoader.loader(for: owner.target).cancel()
+            #expect(owner.events == ["started", "cancelled"])
+        }
+
+        // Then
+        #expect(weakOwner == nil)
+    }
+
+    @Test func loadIntoObjectDoesNotRenderTheStatesAfterTheLoadEnds() async throws {
+        // Given
+        let target = Target()
+        _ = try await ImageLoader.load(Test.request, into: target, pipeline: pipeline) { target, state in
+            target.events.append(state.event.tag)
+        }.response
+        let loader = ImageLoader.loader(for: target)
+        loader.delegate = recorder
+
+        // When
+        loader.reset()
+
+        // Then only the delegate is told
+        #expect(target.events.filter { $0 != "progress" } == ["started", "finished(success)"])
+        #expect(recorder.events == ["reset"])
+    }
+
+    @Test func loadIntoObjectStartedFromTheClosureKeepsItsClosure() async throws {
+        // Given a closure that loads a fallback into the target when the load
+        // fails, in the update that ends the load
+        dataLoader.results[Test.url] = .failure(NSError(domain: "test", code: 42))
+        let fallbackURL = URL(string: "https://example.com/fallback.jpg")!
+        let target = Target()
+        var fallback: ImageLoader.Handle?
+
+        // When
+        let first = ImageLoader.load(Test.request, into: target, pipeline: pipeline) { target, state in
+            target.events.append("first: \(state.event.tag)")
+            if case .finished(.failure, _) = state.event {
+                fallback = ImageLoader.load(fallbackURL, into: target) { target, state in
+                    target.events.append("fallback: \(state.event.tag)")
+                }
+            }
+        }
+        _ = await first.result
+        _ = try await #require(fallback).response
+
+        // Then the fallback renders all of its states
+        #expect(target.events.filter { !$0.hasSuffix("progress") } == [
+            "first: started", "first: finished(failure)", "fallback: started", "fallback: finished(success)"
+        ])
+    }
 }
 
 // MARK: - Helpers
@@ -1157,6 +1241,13 @@ private final class StateRecorder: ImageLoader.Delegate {
 }
 
 private final class Target {
+    var events: [String] = []
+}
+
+/// Stands for an object that loads into a target it owns, such as a view
+/// controller that loads into its image view.
+private final class Owner {
+    let target = Target()
     var events: [String] = []
 }
 

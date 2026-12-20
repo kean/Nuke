@@ -249,6 +249,22 @@ struct ImageLoaderImageViewTests {
         #expect(imageView.image === failureImage)
     }
 
+    /// Unlike a closure of its own, the presentation is kept after the load
+    /// ends, for a retry.
+    @Test func reloadAfterAFailureDisplaysTheImage() async throws {
+        // Given
+        dataLoader.results[Test.url] = .failure(NSError(domain: "test", code: 42))
+        _ = await ImageLoader.load(Test.request, into: imageView, presentation: .init(failureImage: failureImage), pipeline: pipeline).result
+        #expect(imageView.image === failureImage)
+
+        // When
+        dataLoader.results[Test.url] = nil
+        let response = try await #require(ImageLoader.loader(for: imageView).reload()).response
+
+        // Then
+        #expect(imageView.image === response.image)
+    }
+
     @Test func resetClearsTheImageView() {
         // Given
         imageCache[Test.request] = Test.container
