@@ -697,8 +697,9 @@ extension ImageLoader {
 
 extension ImageRequest {
     /// Returns `true` if the requests load the same image, whatever their
-    /// priority.
-    func loadsSameImage(as other: ImageRequest) -> Bool {
+    /// priority. `package` for NukeExtensions, which keeps the running task
+    /// the same way.
+    package func loadsSameImage(as other: ImageRequest) -> Bool {
         // A request that is passed again is often a copy of the same one, and
         // that is equal without comparing the processors.
         if isIdentical(to: other) {
