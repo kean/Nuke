@@ -137,7 +137,9 @@ extension ImageContainer {
     /// already read it.
     func memoryCost(of cgImage: CGImage?) -> Int {
         // `ImageContainer/animation` shares this buffer, so it is counted once.
-        let dataCost = data?.count ?? 0
+        // So does a video asset in `userInfo`, which a processor keeps when it
+        // drops `data`: the larger of the two is what the container holds.
+        let dataCost = max(data?.count ?? 0, retainedDataCost)
 
         // bytesPerRow * height gives a rough estimation of how much memory
         // image uses in bytes. In practice this algorithm combined with a
@@ -147,4 +149,22 @@ extension ImageContainer {
         }
         return cgImage.bytesPerRow * cgImage.height + dataCost
     }
+
+    private var retainedDataCost: Int {
+        var cost = 0
+        for value in userInfo.values {
+            if let value = value as? any ImageDataRetaining {
+                cost = max(cost, value.retainedByteCount)
+            }
+        }
+        return cost
+    }
+}
+
+/// A ``ImageContainer/userInfo`` value that keeps the image data in memory,
+/// such as the asset `NukeVideo` plays a video from, so that ``ImageCache``
+/// charges for the data after a processor drops ``ImageContainer/data``.
+package protocol ImageDataRetaining {
+    /// The bytes of the image data the value keeps alive.
+    var retainedByteCount: Int { get }
 }

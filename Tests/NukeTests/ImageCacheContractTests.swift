@@ -9,6 +9,10 @@ import os
 
 // MARK: - Helpers
 
+private struct DataRetainingValue: ImageDataRetaining, Sendable {
+    let retainedByteCount: Int
+}
+
 private func key(_ name: String) -> ImageCacheKey {
     ImageCacheKey(key: name)
 }
@@ -128,6 +132,25 @@ struct ImageCacheCostAccountingTests {
 
         // Then
         #expect(cache.cost(for: decoded) == firstFrame.bytesPerRow * firstFrame.height + gif.count)
+    }
+
+    /// A `userInfo` value that keeps the data alive – NukeVideo's asset – is
+    /// charged for it, once: the decoder attaches it next to `data`, sharing
+    /// the buffer, and a processor drops `data` and keeps the value.
+    @Test func dataKeptAliveByUserInfoIsChargedOnce() {
+        // Given
+        let data = Data(count: 1000)
+        let image = Test.rgbImage(width: 16, height: 16)
+        let asset = DataRetainingValue(retainedByteCount: data.count)
+
+        // When
+        let still = cache.cost(for: ImageContainer(image: image))
+        let decoded = cache.cost(for: ImageContainer(image: image, data: data, userInfo: ["asset": asset]))
+        let processed = cache.cost(for: ImageContainer(image: image, userInfo: ["asset": asset]))
+
+        // Then
+        #expect(decoded == still + data.count)
+        #expect(processed == decoded)
     }
 
     @Test func previewIsChargedLikeTheFinalImage() {

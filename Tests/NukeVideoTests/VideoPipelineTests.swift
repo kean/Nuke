@@ -111,6 +111,42 @@ struct VideoPipelineTests {
         #expect(firstAsset === secondAsset)
     }
 
+    /// A processor drops `data`, and the asset it keeps holds the video in
+    /// memory: the cache charges for the video, as it does without one.
+    @Test func memoryCacheChargesProcessedVideoForTheVideo() async throws {
+        // Given
+        let data = try await VideoFixture(width: 32, height: 16, frameCount: 30).makeData()
+        let cache = ImageCache()
+        let pipeline = makePipeline(decoders: .video, didDecodePartialData: nil) { $0.imageCache = cache }
+        let request = ImageRequest(id: "video", data: { data }, processors: [.resize(width: 8, unit: .pixels)])
+
+        // When
+        let response = try await pipeline.imageTask(with: request).response
+
+        // Then
+        #expect(response.container.data == nil)
+        #expect(response.container.userInfo[.videoAssetKey] is AVAsset)
+        #expect(cache.totalCost >= data.count)
+    }
+
+    @Test func memoryCacheKeepsProcessedVideosUnderItsCostLimit() async throws {
+        // Given a cache with room for two videos
+        let data = try await VideoFixture(width: 32, height: 16, frameCount: 30).makeData()
+        let cache = ImageCache(costLimit: data.count * 5 / 2)
+        cache.entryCostLimit = 1
+        let pipeline = makePipeline(decoders: .video, didDecodePartialData: nil) { $0.imageCache = cache }
+
+        // When ten different processed videos are loaded
+        for index in 0..<10 {
+            let request = ImageRequest(id: "video-\(index)", data: { data }, processors: [.resize(width: 8, unit: .pixels)])
+            _ = try await pipeline.imageTask(with: request).response
+        }
+
+        // Then
+        #expect(cache.totalCount == 2)
+        #expect(cache.totalCost <= cache.costLimit)
+    }
+
     /// With progressive decoding on and a policy that asks for previews, the
     /// first frame of a video laid out for progressive download is shown
     /// before the download completes.

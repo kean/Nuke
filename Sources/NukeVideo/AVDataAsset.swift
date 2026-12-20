@@ -31,8 +31,12 @@ private extension AssetType {
 // This class keeps strong pointer to DataAssetResourceLoader.
 // Unchecked only because `AVURLAsset` is: a subclass has to restate what it
 // inherits. The delegate it adds is checked.
-final class AVDataAsset: AVURLAsset, @unchecked Sendable {
+final class AVDataAsset: AVURLAsset, ImageDataRetaining, @unchecked Sendable {
     private let resourceLoaderDelegate: DataAssetResourceLoader
+
+    // A processor drops the data from the container and keeps the asset, so
+    // the memory cache charges the video to the asset.
+    var retainedByteCount: Int { resourceLoaderDelegate.data.count }
 
     init(data: Data, type: AssetType?) {
         self.resourceLoaderDelegate = DataAssetResourceLoader(
@@ -50,7 +54,7 @@ final class AVDataAsset: AVURLAsset, @unchecked Sendable {
 
 // This allows LazyImage to play video from memory.
 private final class DataAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, Sendable {
-    private let data: Data
+    let data: Data
     private let contentType: String
 
     init(data: Data, contentType: String) {
