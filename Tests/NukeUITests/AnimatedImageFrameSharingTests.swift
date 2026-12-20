@@ -604,6 +604,48 @@ struct AnimatedImageFrameSharingTests: AnimatedImagePoolSuite {
         #expect(second.currentFrameIndex == 0)
     }
 
+    @Test func aCopyOfAFinishedAnimationPlaysItFromTheBeginning() async throws {
+        // A GIF that declares no loop count plays once, and the copy that has
+        // played it stays on its last frame: the same sticker in a second
+        // message.
+        let source = Test.animatedGIFSource(frameCount: 4, loopCount: nil, size: CGSize(width: 8, height: 8))
+        #expect(source.loopCount == 1)
+        let (first, firstClock) = makeIdlePlayer(source: source)
+        first.play()
+        await first.waitUntilFull()
+        for _ in 0..<8 { firstClock.tick(0.1) }
+        #expect(first.isFinished)
+
+        let (second, clock) = makeIdlePlayer(source: source)
+        second.play()
+        var shown = [second.currentFrameIndex]
+        for _ in 0..<8 {
+            clock.tick(0.1)
+            if shown.last != second.currentFrameIndex {
+                shown.append(second.currentFrameIndex)
+            }
+        }
+
+        #expect(shown == [0, 1, 2, 3])
+        #expect(second.isFinished)
+    }
+
+    @Test func aPlayerDoesNotStartWhereAPausedCopyStopped() async throws {
+        // A copy that isn't moving has no frame to keep up with: falling in
+        // behind it would only start the animation partway through.
+        let source = Test.animatedGIFSource(frameCount: 8, size: CGSize(width: 8, height: 8))
+        let (first, clock) = makeIdlePlayer(source: source)
+        first.play()
+        await first.waitUntilFull()
+        for _ in 0..<3 { clock.tick(0.1) }
+        first.pause()
+        #expect(first.currentFrameIndex == 3)
+
+        let (second, _) = makeIdlePlayer(source: source)
+
+        #expect(second.currentFrameIndex == 0)
+    }
+
     // MARK: Outliving the Players
 
     @Test func theFramesOutliveThePlayerThatDecodedThem() async throws {

@@ -639,8 +639,9 @@ extension AnimatedImagePlayer {
         public var frameTransform: AnimatedImageFrameTransform?
 
         /// Whether the player starts on the frame the other players of the
-        /// same animation are showing, rather than on the first one. `true` by
-        /// default.
+        /// same animation are playing, rather than on the first one. `true` by
+        /// default. A copy that is paused, or has finished, has nothing to
+        /// keep up with, and a player starts on the first frame beside it.
         ///
         /// When the playheads agree, one window of frames covers every copy of
         /// an animation on screen. It is also what a browser does: every `img`
