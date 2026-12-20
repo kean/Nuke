@@ -31,8 +31,13 @@ extension ImagePipeline.Diagnostics {
         private let logger: Logger?
         private var nextJobID: UInt64 = 0
 
-        /// Test hook.
-        var onLog: ((String) -> Void)?
+        /// Test hook, called on ``logQueue``.
+        var onLog: (@Sendable (String) -> Void)?
+
+        /// Where the lines are made and logged, in the order the tasks
+        /// finished. A line takes tens of microseconds to make, more than a
+        /// memory cache hit, and the actor has better things to do.
+        nonisolated static let logQueue = DispatchQueue(label: "com.github.kean.Nuke.ImagePipeline.DiagnosticsLog", qos: .utility)
 
         nonisolated init(pipelineID: UUID, signpostLog: OSLog?, isLoggingEnabled: Bool = false) {
             self.pipelineID = pipelineID
@@ -61,25 +66,30 @@ extension ImagePipeline.Diagnostics {
             return TaskRecord(task: task, recorder: self, signposter: signposter)
         }
 
+        /// Starts recording a job. A job is recorded when the task or the job
+        /// that creates it is, rather than by the switch, so a task is either
+        /// recorded in full or not at all however the switch flips meanwhile.
         func makeJobRecord(kind: Job.Kind, request: ImageRequest) -> JobRecord {
             nextJobID += 1
-            // The jobs are recorded with the switch off, but not signposted.
-            let signposter = signposter.flatMap { isEnabled ? $0 : nil }
             return JobRecord(id: nextJobID, kind: kind, request: request, recorder: self, signposter: signposter)
         }
 
-        /// Logs the line of a task that finished. It's public in the log:
+        /// Logs the line of a task that finished, on ``logQueue``, so it can
+        /// come after what the task's handlers log. It's public in the log:
         /// the system would otherwise print `<private>` to everyone but an
         /// attached debugger, and ``ImageTask/Metrics/summary`` leaves out
         /// what can't be public.
         func log(_ metrics: ImageTask.Metrics) {
             guard let logger else { return }
-            let summary = metrics.summary
-            onLog?(summary)
-            if metrics.outcome == .failure {
-                logger.error("\(summary, privacy: .public)")
-            } else {
-                logger.notice("\(summary, privacy: .public)")
+            let onLog = self.onLog
+            Self.logQueue.async {
+                let summary = metrics.summary
+                onLog?(summary)
+                if metrics.outcome == .failure {
+                    logger.error("\(summary, privacy: .public)")
+                } else {
+                    logger.notice("\(summary, privacy: .public)")
+                }
             }
         }
     }
@@ -101,6 +111,9 @@ extension ImagePipeline.Diagnostics {
         let createdAt: TimeInterval
         private(set) var startedAt: TimeInterval?
         private(set) var rootJob: JobRecord?
+        /// The task joined work a task the switch left out had started, which
+        /// has no record to attach to.
+        var didJoinUnrecordedWork = false
         var previewCount = 0
         private var priorityHistory: [PriorityChange] = []
         private let signposter: OSSignposter?
@@ -116,7 +129,7 @@ extension ImagePipeline.Diagnostics {
             self.signposter = signposter
             if let signposter {
                 let request = task.request
-                signpostInterval = signposter.beginInterval("ImageTask", id: signposter.makeSignpostID(), "#\(task.taskID) \(request.signpostMessage, privacy: .public)")
+                signpostInterval = signposter.beginInterval("ImageTask", id: signposter.makeSignpostID(), "\("#\(task.taskID) \(request.signpostMessage)", privacy: .public)")
             }
         }
 
@@ -163,7 +176,8 @@ extension ImagePipeline.Diagnostics {
 
             let source = outcome == .success ? Self.source(of: jobs) : nil
             if let signpostInterval {
-                signposter?.endInterval("ImageTask", signpostInterval, "\(outcome.rawValue, privacy: .public) \(source?.rawValue ?? "", privacy: .public)")
+                let message = source.map { "\(outcome.rawValue) \($0.rawValue)" } ?? outcome.rawValue
+                signposter?.endInterval("ImageTask", signpostInterval, "\(message, privacy: .public)")
             }
 
             let metrics = ImageTask.Metrics(
@@ -180,7 +194,7 @@ extension ImagePipeline.Diagnostics {
                 outcome: outcome,
                 error: error,
                 source: source,
-                isCoalesced: jobs.contains { $0.joinedAt != nil },
+                isCoalesced: didJoinUnrecordedWork || jobs.contains { $0.joinedAt != nil },
                 rootJobID: rootJob?.id,
                 previewCount: previewCount,
                 priorityHistory: priorityHistory,
@@ -240,9 +254,14 @@ extension ImagePipeline.Diagnostics {
         private var job: Job
         /// The job this one subscribed to.
         private(set) var parent: JobRecord?
-        /// Every task that reached the job, in the order they did. The first
-        /// one created it.
-        private var joins: [Join] = []
+        /// Every task that reached the job, in the order they did. Every
+        /// record of the job carries the list, so they share this one rather
+        /// than each making a copy: with N coalesced tasks, that's N lists of
+        /// N IDs.
+        private var taskIDs: [UInt64] = []
+        /// When each task that joined the job did. A task that isn't here
+        /// reached the job by creating it.
+        private var joinedAt: [UInt64: TimeInterval] = [:]
         /// `nil` if the job sends no signposts.
         private let signposter: OSSignposter?
         private var signpostInterval: OSSignpostIntervalState?
@@ -250,12 +269,6 @@ extension ImagePipeline.Diagnostics {
         private var stageSignpostIntervals: [Int: OSSignpostIntervalState] = [:]
 
         var id: UInt64 { job.id }
-
-        private struct Join {
-            let taskID: UInt64
-            /// `nil` if the task's chain created the job.
-            let joinedAt: TimeInterval?
-        }
 
         init(id: UInt64, kind: Job.Kind, request: ImageRequest, recorder: Recorder, signposter: OSSignposter?) {
             self.recorder = recorder
@@ -268,7 +281,7 @@ extension ImagePipeline.Diagnostics {
             )
             self.signposter = signposter
             if let signposter {
-                signpostInterval = signposter.beginInterval(kind.signpostName, id: signposter.makeSignpostID(), "job \(id) \(request.signpostMessage, privacy: .public)")
+                signpostInterval = signposter.beginInterval(kind.signpostName, id: signposter.makeSignpostID(), "\("job \(id) \(request.signpostMessage)", privacy: .public)")
             }
         }
 
@@ -290,18 +303,22 @@ extension ImagePipeline.Diagnostics {
             child.job.parentID = job.id
             if didJoin {
                 let now = recorder.now
-                for join in child.joins {
-                    addJoin(join.taskID, at: now)
+                for taskID in child.taskIDs {
+                    addJoin(taskID, at: now)
                 }
             } else {
                 // Created on behalf of the tasks the child already has, who
                 // reached it at the same time they reached the child.
-                joins = child.joins
+                taskIDs = child.taskIDs
+                joinedAt = child.joinedAt
             }
         }
 
         private func addJoin(_ taskID: UInt64, at joinedAt: TimeInterval?) {
-            joins.append(Join(taskID: taskID, joinedAt: joinedAt))
+            taskIDs.append(taskID)
+            if let joinedAt {
+                self.joinedAt[taskID] = joinedAt
+            }
             parent?.addJoin(taskID, at: joinedAt ?? recorder.now)
         }
 
@@ -371,7 +388,7 @@ extension ImagePipeline.Diagnostics {
             job.stages.append(stage)
             // It is over by now, so it is an event, not an interval.
             let id = job.id
-            signposter?.emitEvent(kind.signpostName, "job \(id) \(stage.signpostMessage, privacy: .public)")
+            signposter?.emitEvent(kind.signpostName, "\("job \(id) \(stage.signpostMessage)", privacy: .public)")
         }
 
         /// The first chunk of a download arrived.
@@ -416,11 +433,11 @@ extension ImagePipeline.Diagnostics {
         /// durations are clamped to.
         func makeSnapshot(for task: TaskRecord, at taskEnd: TimeInterval) -> Job {
             var copy = job
-            // The first join is the creator only if it didn't join: the task
+            // The first task is the creator only if it didn't join: the task
             // that created the job may not have been recorded.
-            copy.createdByTaskID = joins.first.flatMap { $0.joinedAt == nil ? $0.taskID : nil } ?? 0
-            copy.taskIDs = joins.map(\.taskID)
-            copy.joinedAt = joins.first { $0.taskID == task.taskID }?.joinedAt
+            copy.createdByTaskID = taskIDs.first.flatMap { joinedAt[$0] == nil ? $0 : nil } ?? 0
+            copy.taskIDs = taskIDs
+            copy.joinedAt = joinedAt[task.taskID]
             copy.stages = job.stages.map { $0.attributed(joinedAt: copy.joinedAt, taskEnd: taskEnd) }
             return copy
         }

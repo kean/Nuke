@@ -21,12 +21,13 @@ extension ImageTask.Metrics.RequestSummary {
 
 extension ImageTask.Metrics.ImageSummary {
     init(_ container: ImageContainer) {
-        let pixels = container.image.diagnosticsPixelSize
-        self.width = pixels?.width ?? 0
-        self.height = pixels?.height ?? 0
+        // Read once: on macOS, every read asks the `NSImage` for a bitmap.
+        let cgImage = container.image.cgImage
+        self.width = cgImage?.width ?? 0
+        self.height = cgImage?.height ?? 0
         self.format = container.type?.diagnosticsName
         self.isAnimated = container.animation != nil
-        self.memoryCost = pixels == nil ? nil : container.memoryCost
+        self.memoryCost = cgImage.map { container.memoryCost(of: $0) }
     }
 }
 

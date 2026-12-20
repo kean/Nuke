@@ -72,6 +72,30 @@ struct ImageTaskMetricsFormatTests {
         #expect(timeline.first?.hasPrefix("total ") == true)
     }
 
+    /// A record is `Codable`, so it can come from a file that another version
+    /// wrote, or that was cut short: a duration tiny next to its stages makes
+    /// every share of the task out of range, and it still prints.
+    @Test(arguments: [1e-300, 5e-324])
+    func durationTooShortForItsStagesStillPrints(duration: TimeInterval) throws {
+        // GIVEN a record that took ten seconds by its timestamps
+        let json = """
+        {"schemaVersion":3,"pipelineID":"00000000-0000-0000-0000-000000000000","taskID":1,"kind":"image",
+         "request":{"processors":[],"options":[],"priority":"normal"},
+         "createdAt":0,"endedAt":10,"duration":\(duration),"outcome":"success","isCoalesced":false,
+         "previewCount":0,"priorityHistory":[],
+         "jobs":[{"id":1,"kind":"loadImage","processors":[],"createdByTaskID":1,"taskIDs":[1],
+                  "createdAt":0,"endedAt":10,"outcome":"success","priorityHistory":[],
+                  "stages":[{"kind":"download","startedAt":0,"duration":10}]}]}
+        """
+        let metrics = try JSONDecoder().decode(ImageTask.Metrics.self, from: Data(json.utf8))
+
+        // THEN no share is more than the whole
+        let description = metrics.description
+        let percentages = description.matches(of: try Regex<(Substring, Substring)>("([0-9]+)%")).compactMap { Int($0.1) }
+        #expect(!percentages.isEmpty, "\(description)")
+        #expect(percentages.allSatisfy { $0 <= 100 }, "\(description)")
+    }
+
     // MARK: - Header
 
     @Test func headerNamesTheImageIDOnlyWhenItIsNotTheURL() {

@@ -71,8 +71,11 @@ extension ImagePipeline {
         /// and is `true` by default when it is set.
         ///
         /// The switch is read once per task, when the pipeline starts it, so a
-        /// task is either recorded in full or not at all. The jobs the tasks
-        /// share are reported only when a recorded task reached them.
+        /// task is either recorded in full or not at all. The work a task
+        /// starts is recorded with it, so a task the switch leaves out costs
+        /// about what it does with diagnostics off. A recorded task that joins
+        /// work started by one that isn't says it was coalesced, but has no
+        /// record of that work.
         public var isEnabled: Bool {
             get { pipeline.recorder?.isEnabled ?? false }
             nonmutating set { pipeline.recorder?.isEnabled = newValue }

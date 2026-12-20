@@ -53,7 +53,7 @@ time:  network 93.6 ms (66%) · process 42.5 ms (30%) · cache 0.5 ms · decode 
 | `process`, `decode`, `decompress` | The image is bigger than it needs to be |
 | `queue` | The task waited for a slot. Prefetching, or too many images at once |
 
-`isDiagnosticsEnabled` costs a few microseconds a task, and it sends signposts, so the same stages show up in Instruments under os_signpost. For a task that hangs, `po ImagePipeline.shared.diagnostics` in the debugger prints the queues and the memory cache.
+`isDiagnosticsEnabled` sends signposts too, so the same stages show up in Instruments under os_signpost. It costs a few microseconds a task, on the pipeline actor, and most of that is the signposts, which are sent whether Instruments records them or not: on an M5 Max (Mac Catalyst, Release, 8 interleaved runs), it added 6.2 µs and 33 allocations to a memory cache hit, and 2.7 µs and 10 allocations with `signpostLog = nil`. The log of `isDiagnosticsLoggingEnabled` added 6.4 µs on the actor, and makes its lines on a queue of its own. `diagnostics.isEnabled = false` pauses the recording, and costs nothing. For a task that hangs, `print(await ImagePipeline.shared.diagnostics.snapshot())` prints the tasks in flight, the queues, and the memory cache.
 
 ## Read the code
 

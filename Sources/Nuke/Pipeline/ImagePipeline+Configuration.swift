@@ -151,10 +151,11 @@ extension ImagePipeline {
         /// unless the process was launched with `NUKE_DIAGNOSTICS_ENABLED`.
         ///
         /// The recording is done on the pipeline actor, alongside the work it
-        /// measures, and costs a few microseconds per task. Read a task's
-        /// record from ``ImageTask/metrics``, and use
+        /// measures, and costs a few microseconds per task, most of them the
+        /// signposts of ``signpostLog``. Read a task's record from
+        /// ``ImageTask/metrics``, and use
         /// ``ImagePipeline/Diagnostics-swift.struct/isEnabled`` to pause the
-        /// recording at runtime.
+        /// recording at runtime, which takes the cost away.
         ///
         /// A record has the full URLs of the request and its redirects, with
         /// the query strings, and the address of the server, but no headers.
@@ -176,19 +177,23 @@ extension ImagePipeline {
         ///
         /// A failure is logged as an error, and the rest as notices. It turns
         /// on the recording that ``isDiagnosticsEnabled`` controls, which is
-        /// what the lines are made from. The lines have no query strings, but
-        /// the signposts of ``signpostLog`` do.
+        /// what the lines are made from. A line takes tens of microseconds to
+        /// make, which is done off the pipeline actor, on a queue of its own,
+        /// so a line can come after what the task's completion handler logs.
+        /// The lines have no query strings, but the signposts of
+        /// ``signpostLog`` do.
         public var isDiagnosticsLoggingEnabled = ImagePipeline.Diagnostics.isLoggingEnabledByEnvironment
 
         /// The log the pipeline sends `os_signpost` intervals to while
         /// diagnostics are on: one per task, one per job, and one per stage –
-        /// a cache lookup, a download, a decode – so they can be seen in the
-        /// os_signpost and Points of Interest instruments. Set to `nil` to
-        /// record the diagnostics without them.
+        /// a download, a decode – so they can be seen in the os_signpost
+        /// instrument. A memory cache lookup or store is a single event. Set
+        /// to `nil` to record the diagnostics without them.
         ///
         /// The signposts follow ``isDiagnosticsEnabled`` and
-        /// ``ImagePipeline/Diagnostics-swift.struct/isEnabled``, and cost next
-        /// to nothing while no tool is recording them.
+        /// ``ImagePipeline/Diagnostics-swift.struct/isEnabled``. They're sent
+        /// whether a tool records them or not, and they're most of what the
+        /// recording costs.
         ///
         /// - important: The signpost of every task and job has the full URL of
         /// the request, with the query string, marked as `.public`. It goes to

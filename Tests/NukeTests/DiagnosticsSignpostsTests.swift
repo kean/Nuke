@@ -54,7 +54,7 @@ struct DiagnosticsSignpostsTests {
         lookup.result = .miss
 
         // Then
-        #expect(download.signpostMessage == "network · \(Formatter.bytes(2048)) · \(Formatter.bytes(1024)) resumed · HTTP 206")
+        #expect(download.signpostMessage == "network · 2048 bytes · 1024 bytes resumed · HTTP 206")
         #expect(decode.signpostMessage == "preview · ImageDecoders.Default · jpeg · 640×480")
         #expect(lookup.signpostMessage == "miss")
         #expect(ImagePipeline.Diagnostics.Stage(kind: .willLoadData, queuedAt: nil, startedAt: 0).signpostMessage == "")

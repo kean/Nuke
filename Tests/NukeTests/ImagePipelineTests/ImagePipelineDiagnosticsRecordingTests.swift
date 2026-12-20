@@ -224,8 +224,8 @@ struct ImagePipelineDiagnosticsRecordingTests {
     }
 
     /// A task recorded after the switch came back on joins work that a task
-    /// started while it was off: it is coalesced, and it is the only task the
-    /// shared jobs report, since the other one was never recorded.
+    /// started while it was off: it is coalesced, and the work it joined has
+    /// no record, since nothing was recorded while the switch was off.
     @Test func taskJoiningWorkStartedWhileTheSwitchWasOff() async throws {
         // GIVEN a download started by a task that isn't recorded
         pipeline.diagnostics.isEnabled = false
@@ -249,11 +249,9 @@ struct ImagePipelineDiagnosticsRecordingTests {
         #expect(unrecorded.metrics == nil)
         let metrics = try #require(recorded.metrics)
         #expect(metrics.isCoalesced)
-        #expect(metrics.jobs.map(\.kind) == [.loadImage, .fetchOriginalImage, .fetchOriginalData])
-        #expect(metrics.jobs.allSatisfy { $0.joinedAt != nil })
-        #expect(metrics.jobs.allSatisfy { $0.taskIDs == [recorded.taskID] })
-        // The creator is unknown, and the task that joined isn't it
-        #expect(metrics.jobs.allSatisfy { $0.createdByTaskID == 0 })
+        #expect(metrics.outcome == .success)
+        #expect(metrics.jobs.isEmpty)
+        #expect(metrics.rootJobID == nil)
         #expect(metrics.sharedTaskIDs.isEmpty)
         #expect(dataLoader.createdTaskCount == 1)
         // The header says the task was coalesced, and with nobody it can name

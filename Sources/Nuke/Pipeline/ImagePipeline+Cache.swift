@@ -131,20 +131,21 @@ extension ImagePipeline.Cache {
         return imageCache[makeImageCacheKey(for: request)]
     }
 
-    /// Returns `true` if the image was stored.
+    /// Returns the key the image was stored under, or `nil` if it wasn't.
     @discardableResult
-    func storeCachedImageInMemoryCache(_ image: ImageContainer, for request: ImageRequest) -> Bool {
+    func storeCachedImageInMemoryCache(_ image: ImageContainer, for request: ImageRequest) -> ImageCacheKey? {
         guard !request.options.contains(.disableMemoryCacheWrites) else {
-            return false
+            return nil
         }
         guard !image.isPreview || configuration.isStoringPreviewsInMemoryCache else {
-            return false
+            return nil
         }
         guard let imageCache = imageCache(for: request) else {
-            return false
+            return nil
         }
-        imageCache[makeImageCacheKey(for: request)] = image
-        return true
+        let key = makeImageCacheKey(for: request)
+        imageCache[key] = image
+        return key
     }
 
     private func removeCachedImageFromMemoryCache(for request: ImageRequest) {
@@ -218,13 +219,20 @@ extension ImagePipeline.Cache {
 
     /// A short digest of the memory cache key, for the diagnostics: the same
     /// fields ``makeImageCacheKey(for:)`` keys on, in a form two records can
-    /// be compared on. Computed only while diagnostics are recording.
-    func makeImageCacheKeyDigest(for request: ImageRequest) -> String {
-        if let customKey = pipeline.delegate.cacheKey(for: request, pipeline: pipeline) {
+    /// be compared on. Computed only while diagnostics are recording, from
+    /// the key the lookup or the store made, so the delegate isn't asked for
+    /// it twice.
+    func makeImageCacheKeyDigest(for key: ImageCacheKey, request: ImageRequest) -> String {
+        if let customKey = key.key.customKey {
             return diagnosticsDigest(of: customKey)
         }
         let key = "\(request.imageID ?? "")|\(request.scale)|\(request.thumbnail?.identifier ?? "")|\(ImageProcessors.Composition(request.processors).identifier)"
         return diagnosticsDigest(of: key)
+    }
+
+    /// The digest a lookup of the request records.
+    func makeImageCacheKeyDigest(for request: ImageRequest) -> String {
+        makeImageCacheKeyDigest(for: makeImageCacheKey(for: request), request: request)
     }
 
     /// Returns data cache (disk cache) key for the given request.

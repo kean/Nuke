@@ -11,11 +11,16 @@ class AsyncPipelineTask<Value: Sendable>: AsyncTask<Value, ImagePipeline.Error> 
     // A canonical request representing the job performed by the task.
     let request: ImageRequest
 
-    init(_ pipeline: ImagePipeline, _ request: ImageRequest, kind: ImagePipeline.Diagnostics.Job.Kind) {
+    /// - parameter isRecorded: `true` if the task or the job that creates this
+    /// one is recorded. A job created on behalf of a task the runtime switch
+    /// left out isn't, and costs no more than with diagnostics off.
+    init(_ pipeline: ImagePipeline, _ request: ImageRequest, kind: ImagePipeline.Diagnostics.Job.Kind, isRecorded: Bool) {
         self.pipeline = pipeline
         self.request = request
         super.init()
-        self.diagnostics = pipeline.recorder?.makeJobRecord(kind: kind, request: request)
+        if isRecorded {
+            self.diagnostics = pipeline.recorder?.makeJobRecord(kind: kind, request: request)
+        }
     }
 }
 
@@ -89,19 +94,25 @@ extension AsyncPipelineTask {
 extension AsyncPipelineTask {
     /// Reads the memory cache, recording the lookup when diagnostics are on
     /// and there is a cache to look into.
+    ///
+    /// The recording reads the cache and the key the way the lookup does, once,
+    /// so the delegate sees the same calls with diagnostics on and off.
     func lookUpCachedImage(for request: ImageRequest) -> ImageContainer? {
         guard let diagnostics else {
             return pipeline.cache[request]
         }
         guard !request.options.contains(.disableMemoryCacheReads),
-              pipeline.delegate.imageCache(for: request, pipeline: pipeline) != nil else {
+              let imageCache = pipeline.delegate.imageCache(for: request, pipeline: pipeline) else {
             return nil
         }
-        let stage = diagnostics.beginStage(.memoryLookup)
-        let container = pipeline.cache[request]
-        diagnostics.endStage(stage) {
+        // A lookup is over in a microsecond, so it's recorded the way a store
+        // is: as one signpost event rather than an interval.
+        let start = ContinuousClock.now
+        let key = pipeline.cache.makeImageCacheKey(for: request)
+        let container = imageCache[key]
+        diagnostics.recordStage(.memoryLookup, from: start) {
             $0.result = container == nil ? .miss : .hit
-            $0.cacheKey = pipeline.cache.makeImageCacheKeyDigest(for: request)
+            $0.cacheKey = pipeline.cache.makeImageCacheKeyDigest(for: key, request: request)
             if container?.isPreview == true {
                 $0.isProgressive = true
             }
@@ -116,14 +127,15 @@ extension AsyncPipelineTask {
             return pipeline.cache.cachedData(for: request)
         }
         guard !request.options.contains(.disableDiskCacheReads),
-              pipeline.delegate.dataCache(for: request, pipeline: pipeline) != nil else {
+              let dataCache = pipeline.delegate.dataCache(for: request, pipeline: pipeline) else {
             return nil
         }
         let stage = diagnostics.beginStage(.diskLookup)
-        let data = pipeline.cache.cachedData(for: request)
+        let key = pipeline.cache.makeDataCacheKey(for: request)
+        let data = dataCache.cachedData(for: key)
         diagnostics.endStage(stage) {
             $0.result = data == nil ? .miss : .hit
-            $0.cacheKey = diagnosticsDigest(of: pipeline.cache.makeDataCacheKey(for: request))
+            $0.cacheKey = diagnosticsDigest(of: key)
             $0.bytes = data.map { Int64($0.count) }
         }
         return data

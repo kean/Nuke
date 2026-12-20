@@ -86,12 +86,8 @@ extension ImagePipeline.Diagnostics {
                 return line + (queue.isSuspended ? " · suspended" : "")
             }
 
-            if let cache = memoryCache {
-                lines.append("memory cache: \(cache.count) image\(cache.count == 1 ? "" : "s") · \(Formatter.bytes(cache.cost)) of \(Formatter.bytes(cache.costLimit))")
-            } else {
-                lines.append("memory cache: none")
-            }
-            lines.append("disk cache: \(hasDataCache ? "DataCache" : "none")")
+            lines.append(Self.memoryCacheLine(memoryCache))
+            lines.append(Self.diskCacheLine(hasDataCache: hasDataCache))
 
             // The oldest are the ones worth reading: nothing lands in this
             // report unless the pipeline is stuck or busy.
@@ -103,6 +99,17 @@ extension ImagePipeline.Diagnostics {
         }
 
         private static let maxPrintedTaskCount = 50
+
+        fileprivate static func memoryCacheLine(_ cache: MemoryCache?) -> String {
+            guard let cache else {
+                return "memory cache: none"
+            }
+            return "memory cache: \(cache.count) image\(cache.count == 1 ? "" : "s") · \(Formatter.bytes(cache.cost)) of \(Formatter.bytes(cache.costLimit))"
+        }
+
+        fileprivate static func diskCacheLine(hasDataCache: Bool) -> String {
+            "disk cache: \(hasDataCache ? "DataCache" : "none")"
+        }
     }
 }
 
@@ -133,11 +140,33 @@ extension ImagePipeline.Diagnostics: CustomDebugStringConvertible {
     /// (lldb) po ImagePipeline.shared.diagnostics
     /// ```
     ///
-    /// The state belongs to ``ImagePipelineActor``, so this blocks the current
-    /// thread until the actor reads it, for up to two seconds. lldb lets the
-    /// other threads run while it evaluates an expression, unless the program
-    /// is stopped on the actor itself, which is the case that times out.
+    /// The tasks belong to ``ImagePipelineActor``. Outside a Swift task, such
+    /// as on a thread stopped in the debugger, this blocks the thread until
+    /// the actor reads them, for up to two seconds: lldb lets the other
+    /// threads run while it evaluates an expression. In a task, where the
+    /// actor itself runs, and where `print` is called from a delegate
+    /// method, the wait could be for itself, so it prints only what can be
+    /// read without the actor: the caches, and the queues with the ones that
+    /// are suspended.
     public var debugDescription: String {
+        let isInTask = withUnsafeCurrentTask { $0 != nil }
+        if !isInTask, let snapshot = waitForSnapshot(timeout: .seconds(2)) {
+            return snapshot
+        }
+        let configuration = pipeline.configuration
+        var lines = ["ImagePipeline \(pipeline.id.uuidString.prefix(8))"]
+        let queues = pipeline.queues
+        let nameWidth = queues.map(\.name.count).max() ?? 0
+        lines += queues.map { name, queue in
+            "  \(name.padding(toLength: nameWidth, withPad: " ", startingAt: 0))  \(queue.maxConcurrentTaskCount) at a time\(queue.isSuspended ? " · suspended" : "")"
+        }
+        lines.append(Snapshot.memoryCacheLine(pipeline.memoryCacheSnapshot))
+        lines.append(Snapshot.diskCacheLine(hasDataCache: configuration.dataCache != nil))
+        lines.append(isInTask ? "tasks: print(await pipeline.diagnostics.snapshot())" : "tasks: the pipeline actor didn't respond")
+        return lines.joined(separator: "\n")
+    }
+
+    private func waitForSnapshot(timeout: DispatchTimeInterval) -> String? {
         let semaphore = DispatchSemaphore(value: 0)
         let description = OSAllocatedUnfairLock<String?>(initialState: nil)
         Task { @ImagePipelineActor [pipeline] in
@@ -145,10 +174,10 @@ extension ImagePipeline.Diagnostics: CustomDebugStringConvertible {
             description.withLock { $0 = value }
             semaphore.signal()
         }
-        guard semaphore.wait(timeout: .now() + 2) == .success, let value = description.withLock({ $0 }) else {
-            return "ImagePipeline: no snapshot, the pipeline actor didn't respond. If the program is stopped on it, step out of it and try again."
+        guard semaphore.wait(timeout: .now() + timeout) == .success else {
+            return nil
         }
-        return value
+        return description.withLock { $0 }
     }
 }
 
@@ -168,18 +197,27 @@ extension ImagePipeline {
                 age: task._createdAt.flatMap { createdAt in now.map { $0 - createdAt } }
             )
         }
-        let queues = [
+        let queues = self.queues.map { name, queue in
+            Diagnostics.Snapshot.Queue(name: name, runningCount: queue.runningCount, pendingCount: queue.pendingCount, limit: queue.maxConcurrentTaskCount, isSuspended: queue.isSuspended)
+        }
+        return Diagnostics.Snapshot(pipelineID: id, isInvalidated: isInvalidated, tasks: tasks, queues: queues, memoryCache: memoryCacheSnapshot, hasDataCache: configuration.dataCache != nil)
+    }
+
+    /// The queues of the configuration, by the names of their properties.
+    nonisolated fileprivate var queues: [(name: String, queue: TaskQueue)] {
+        [
             ("dataLoadingQueue", configuration.dataLoadingQueue),
             ("imageDecodingQueue", configuration.imageDecodingQueue),
             ("imageEncodingQueue", configuration.imageEncodingQueue),
             ("imageProcessingQueue", configuration.imageProcessingQueue),
             ("imageDecompressingQueue", configuration.imageDecompressingQueue)
-        ].map { name, queue in
-            Diagnostics.Snapshot.Queue(name: name, runningCount: queue.runningCount, pendingCount: queue.pendingCount, limit: queue.maxConcurrentTaskCount, isSuspended: queue.isSuspended)
-        }
-        let memoryCache = (configuration.imageCache as? ImageCache).map {
+        ]
+    }
+
+    /// ``ImageCache`` reads its totals under its own lock, from any thread.
+    nonisolated fileprivate var memoryCacheSnapshot: Diagnostics.Snapshot.MemoryCache? {
+        (configuration.imageCache as? ImageCache).map {
             Diagnostics.Snapshot.MemoryCache(count: $0.totalCount, cost: $0.totalCost, countLimit: $0.countLimit, costLimit: $0.costLimit)
         }
-        return Diagnostics.Snapshot(pipelineID: id, isInvalidated: isInvalidated, tasks: tasks, queues: queues, memoryCache: memoryCache, hasDataCache: configuration.dataCache != nil)
     }
 }

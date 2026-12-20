@@ -7,6 +7,10 @@ import os
 
 // The records send an `os_signpost` interval for every task, job, and stage
 // they record, so Instruments shows the same timeline as ``ImageTask/Metrics``.
+//
+// The signposts are sent, and their messages built, whether a tool records
+// them or not. A message with one argument allocates a third of what one with
+// two does, so the messages put their text in a single string.
 
 extension ImagePipeline.Diagnostics {
     /// The default ``ImagePipeline/Configuration-swift.struct/signpostLog``.
@@ -43,28 +47,52 @@ extension ImagePipeline.Diagnostics.Stage.Kind {
 }
 
 extension ImagePipeline.Diagnostics.Stage {
-    /// What the stage did, such as `"network · 12 KB · HTTP 200"`, for the
-    /// end of its interval.
+    /// What the stage did, such as `"network · 12345 bytes · HTTP 200"`, for
+    /// the end of its interval.
+    ///
+    /// The signposts are sent whether a tool records them or not, so this is
+    /// built for every stage: in one string, and with the byte counts as
+    /// numbers, which a `ByteCountFormatter` would take several microseconds
+    /// to spell.
     var signpostMessage: String {
-        var parts: [String] = []
-        if isProgressive == true {
-            parts.append("preview")
+        var text = ""
+        func append(_ part: String) {
+            if !text.isEmpty {
+                text += " · "
+            }
+            text += part
         }
-        parts += [result?.rawValue, source?.rawValue].compactMap { $0 }
+        if isProgressive == true {
+            append("preview")
+        }
+        if let result {
+            append(result.rawValue)
+        }
+        if let source {
+            append(source.rawValue)
+        }
         if let bytes {
-            parts.append(Formatter.bytes(bytes))
+            append("\(bytes) bytes")
         }
         if let resumedBytes, resumedBytes > 0 {
-            parts.append("\(Formatter.bytes(resumedBytes)) resumed")
+            append("\(resumedBytes) bytes resumed")
         }
-        parts += [
-            statusCode.map { "HTTP \($0)" },
-            decoder,
-            processor,
-            format,
-            pixels.map { "\($0.width)×\($0.height)" }
-        ].compactMap { $0 }
-        return parts.joined(separator: " · ")
+        if let statusCode {
+            append("HTTP \(statusCode)")
+        }
+        if let decoder {
+            append(decoder)
+        }
+        if let processor {
+            append(processor)
+        }
+        if let format {
+            append(format)
+        }
+        if let pixels {
+            append("\(pixels.width)×\(pixels.height)")
+        }
+        return text
     }
 }
 

@@ -45,6 +45,15 @@ struct ImagePipelineDiagnosticsTests {
         #expect(task2.metrics != nil)
     }
 
+    /// Paused, the pipeline does what it does with diagnostics off: it
+    /// creates no records, so a lookup asks the delegate nothing more.
+    @Test func runtimeSwitchOffAsksTheDelegateWhatDiagnosticsOffDo() async throws {
+        let off = try await delegateCalls(isDiagnosticsEnabled: false) { _ in }
+        let paused = try await delegateCalls(isDiagnosticsEnabled: true) { $0.diagnostics.isEnabled = false }
+
+        #expect(paused == off)
+    }
+
     @Test func theEnvironmentVariableIsReadAsAFlag() {
         #expect(!ImagePipeline.Diagnostics.isEnabled(in: [:]))
         #expect(ImagePipeline.Diagnostics.isEnabled(in: ["NUKE_DIAGNOSTICS_ENABLED": "1"]))
@@ -73,7 +82,33 @@ struct ImagePipelineDiagnosticsTests {
             pipeline.recorder?.onLog = { line in lines.withLock { $0.append(line) } }
         }.value
         try await load()
+        // The lines are logged off the actor, after the tasks complete
+        ImagePipeline.Diagnostics.Recorder.logQueue.sync {}
         return lines.withLock { $0 }
+    }
+
+    /// A line takes longer to make than a memory cache hit takes to serve, so
+    /// the actor leaves it to a queue of its own.
+    @Test func logLinesAreMadeOffThePipelineActor() async throws {
+        // GIVEN
+        let pipeline = ImagePipeline {
+            $0.dataLoader = dataLoader
+            $0.imageCache = nil
+            $0.isDiagnosticsLoggingEnabled = true
+        }
+        let queues = OSAllocatedUnfairLock<[String]>(initialState: [])
+        await Task { @ImagePipelineActor in
+            pipeline.recorder?.onLog = { _ in
+                queues.withLock { $0.append(String(cString: __dispatch_queue_get_label(nil))) }
+            }
+        }.value
+
+        // WHEN
+        _ = try await pipeline.image(for: Test.request)
+        ImagePipeline.Diagnostics.Recorder.logQueue.sync {}
+
+        // THEN
+        #expect(queues.withLock { $0 } == [ImagePipeline.Diagnostics.Recorder.logQueue.label])
     }
 
     @Test func loggingRecordsAndLogsWithoutDiagnostics() async throws {
@@ -132,6 +167,68 @@ struct ImagePipelineDiagnosticsTests {
         }
 
         #expect(lines.isEmpty)
+    }
+
+    // MARK: - Delegate Calls
+
+    /// The calls a memory hit and a disk hit make to a delegate that picks the
+    /// caches and the keys, by name.
+    private func delegateCalls(isDiagnosticsEnabled: Bool, _ configure: (ImagePipeline) -> Void) async throws -> [String: Int] {
+        let imageCache = MockImageCache()
+        let dataCache = MockDataCache()
+        let delegate = CacheCountingDelegate(imageCache: imageCache, dataCache: dataCache)
+        let pipeline = ImagePipeline(delegate: delegate) {
+            $0.dataLoader = dataLoader
+            $0.imageCache = imageCache
+            $0.dataCache = dataCache
+            $0.isDiagnosticsEnabled = isDiagnosticsEnabled
+        }
+        configure(pipeline)
+        let diskRequest = ImageRequest(url: URL(string: "https://example.com/disk.jpeg"))
+        imageCache[pipeline.cache.makeImageCacheKey(for: Test.request)] = Test.container
+        dataCache.store[pipeline.cache.makeDataCacheKey(for: diskRequest)] = Test.data
+        delegate.reset()
+
+        let memoryHit = try await pipeline.imageTask(with: Test.request).response
+        #expect(memoryHit.cacheType == .memory)
+        let diskHit = try await pipeline.imageTask(with: diskRequest).response
+        #expect(diskHit.cacheType == .disk)
+        #expect(dataLoader.createdTaskCount == 0)
+        return delegate.calls
+    }
+
+    /// A recording looks up what the pipeline looks up, with the key the
+    /// lookup computed, so a delegate that counts or logs its calls sees the
+    /// same pipeline with diagnostics on and off.
+    @Test func lookupsAskTheDelegateOnceWithDiagnosticsOn() async throws {
+        let off = try await delegateCalls(isDiagnosticsEnabled: false) { _ in }
+        let on = try await delegateCalls(isDiagnosticsEnabled: true) { _ in }
+
+        #expect(on == off)
+        #expect(off["cacheKey", default: 0] > 0)
+        #expect(off["imageCache", default: 0] > 0)
+        #expect(off["dataCache", default: 0] > 0)
+    }
+
+    /// The digest names the key the lookup used, whoever made it.
+    @Test func lookupDigestsTheCustomKey() async throws {
+        let imageCache = MockImageCache()
+        let delegate = CacheCountingDelegate(imageCache: imageCache, dataCache: nil, cacheKey: "custom-key")
+        let pipeline = ImagePipeline(delegate: delegate) {
+            $0.dataLoader = dataLoader
+            $0.imageCache = imageCache
+            $0.dataCache = nil
+            $0.isDiagnosticsEnabled = true
+        }
+        imageCache[ImageCacheKey(key: "custom-key")] = Test.container
+
+        let task = pipeline.imageTask(with: Test.request)
+        _ = try await task.response
+
+        let lookup = try #require(task.metrics?.jobs.first?.stages.first)
+        #expect(lookup.kind == .memoryLookup)
+        #expect(lookup.result == .hit)
+        #expect(lookup.cacheKey == diagnosticsDigest(of: "custom-key"))
     }
 
     // MARK: - Sources and Stages
@@ -604,6 +701,37 @@ struct ImagePipelineDiagnosticsTests {
         #expect(lookups.allSatisfy { $0.attributedDuration == 0 })
     }
 
+    /// Every copy of a job lists every task that reached it. The copies of N
+    /// coalesced tasks share the list instead of holding N² IDs between them.
+    @Test func coalescedRecordsShareTheTaskIDsOfAJob() async throws {
+        // GIVEN tasks coalesced on one download
+        let count = 50
+        let tasks = await withSuspendedDataLoading(for: pipeline, expectedCount: count) {
+            (0..<count).map { _ in pipeline.imageTask(with: Test.request) }
+        }
+        for task in tasks {
+            _ = try await task.response
+        }
+
+        // THEN every copy lists every task
+        let records = tasks.compactMap(\.metrics)
+        #expect(records.count == count)
+        let jobIDs = records[0].jobs.map(\.id)
+        #expect(jobIDs.count == 3)
+        for record in records {
+            #expect(record.jobs.map(\.id) == jobIDs)
+            for job in record.jobs {
+                #expect(Set(job.taskIDs) == Set(tasks.map(\.taskID)))
+            }
+        }
+
+        // THEN the copies of a job share one list
+        for index in jobIDs.indices {
+            let lists = Set(records.map { $0.jobs[index].taskIDs.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress) } })
+            #expect(lists.count == 1, "job \(jobIDs[index]): \(lists.count) lists")
+        }
+    }
+
     @Test func coalescingWithDifferentProcessorsSharesTheOriginal() async throws {
         // GIVEN
         let processors = MockProcessorFactory()
@@ -782,6 +910,36 @@ struct ImagePipelineDiagnosticsTests {
 
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(ImageRequest.Priority.self, from: Data(#""urgent""#.utf8))
+        }
+    }
+
+    /// The time a task took is a length of time: a file that says otherwise
+    /// is corrupt, and a reader should find out when it opens it, not when it
+    /// does arithmetic on it.
+    @Test(arguments: ["-1", "-0.001"])
+    func decodingRejectsADurationThatIsNotATime(duration: String) throws {
+        let json = """
+        {"schemaVersion":3,"pipelineID":"00000000-0000-0000-0000-000000000000","taskID":1,"kind":"image",
+         "request":{"processors":[],"options":[],"priority":"normal"},
+         "createdAt":0,"endedAt":0,"duration":\(duration),"outcome":"success","isCoalesced":false,
+         "previewCount":0,"priorityHistory":[],"jobs":[]}
+        """
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(ImageTask.Metrics.self, from: Data(json.utf8))
+        }
+    }
+
+    @Test func decodingRejectsADurationThatIsNotANumber() throws {
+        let json = """
+        {"schemaVersion":3,"pipelineID":"00000000-0000-0000-0000-000000000000","taskID":1,"kind":"image",
+         "request":{"processors":[],"options":[],"priority":"normal"},
+         "createdAt":0,"endedAt":0,"duration":"inf","outcome":"success","isCoalesced":false,
+         "previewCount":0,"priorityHistory":[],"jobs":[]}
+        """
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(ImageTask.Metrics.self, from: Data(json.utf8))
         }
     }
 
@@ -1236,5 +1394,47 @@ struct ImagePipelineDiagnosticsTests {
         #expect(download.urlSessionTaskID != nil)
         #expect(download.urlSessionMetrics != nil)
         #expect(metrics.urlSessionMetrics != nil)
+    }
+}
+
+/// Counts the delegate calls that pick a cache and the key to look up.
+private final class CacheCountingDelegate: ImagePipeline.Delegate, @unchecked Sendable {
+    private let imageCache: any ImageCaching
+    private let dataCache: (any DataCaching)?
+    private let customKey: String?
+    private let lock = NSLock()
+    private var _calls: [String: Int] = [:]
+
+    var calls: [String: Int] { lock.withLock { _calls } }
+
+    init(imageCache: any ImageCaching, dataCache: (any DataCaching)?, cacheKey: String? = nil) {
+        self.imageCache = imageCache
+        self.dataCache = dataCache
+        self.customKey = cacheKey
+    }
+
+    func reset() {
+        lock.withLock { _calls = [:] }
+    }
+
+    fileprivate func count(_ name: String) {
+        lock.withLock { _calls[name, default: 0] += 1 }
+    }
+}
+
+extension CacheCountingDelegate {
+    func imageCache(for request: ImageRequest, pipeline: ImagePipeline) -> (any ImageCaching)? {
+        count("imageCache")
+        return imageCache
+    }
+
+    func dataCache(for request: ImageRequest, pipeline: ImagePipeline) -> (any DataCaching)? {
+        count("dataCache")
+        return dataCache
+    }
+
+    func cacheKey(for request: ImageRequest, pipeline: ImagePipeline) -> String? {
+        count("cacheKey")
+        return customKey
     }
 }

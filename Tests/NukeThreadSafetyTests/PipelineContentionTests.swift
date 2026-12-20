@@ -382,7 +382,11 @@ struct ImagePipelineDiagnosticsContentionTests {
             default: Issue.record("Unexpected result: \(String(describing: result))")
             }
             #expect(metrics.rootJobID == metrics.jobs.first?.id)
-            #expect(metrics.isCoalesced == metrics.jobs.contains { $0.joinedAt != nil })
+            // A task that joined work started by one the switch left out has
+            // no record of that work, and says it was coalesced anyway.
+            if !metrics.jobs.isEmpty {
+                #expect(metrics.isCoalesced == metrics.jobs.contains { $0.joinedAt != nil })
+            }
             for (job, parent) in zip(metrics.jobs, metrics.jobs.dropFirst()) {
                 #expect(job.parentID == parent.id)
             }

@@ -54,14 +54,14 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
     private func fetchImage() {
         if let processor = request.processors.last {
             let request = request.withProcessors(request.processors.dropLast())
-            dependency = pipeline.makeTaskLoadImage(for: request).subscribe(self) { [weak self] in
+            dependency = pipeline.makeTaskLoadImage(for: request, isRecorded: diagnostics != nil).subscribe(self) { [weak self] in
                 self?.process($0, isCompleted: $1, processor: processor)
             }
         } else {
             guard !request.options.contains(.returnCacheDataDontLoad) else {
                 return send(error: .dataMissingInCache)
             }
-            dependency = pipeline.makeTaskFetchOriginalImage(for: request).subscribe(self) { [weak self] in
+            dependency = pipeline.makeTaskFetchOriginalImage(for: request, isRecorded: diagnostics != nil).subscribe(self) { [weak self] in
                 self?.didReceiveImageResponse($0, isCompleted: $1)
             }
         }
@@ -168,9 +168,9 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
             return
         }
         let start: ContinuousClock.Instant? = diagnostics != nil ? .now : nil
-        if pipeline.cache.storeCachedImageInMemoryCache(response.container, for: request), let start {
+        if let key = pipeline.cache.storeCachedImageInMemoryCache(response.container, for: request), let start {
             diagnostics?.recordStage(.memoryStore, from: start) {
-                $0.cacheKey = pipeline.cache.makeImageCacheKeyDigest(for: request)
+                $0.cacheKey = pipeline.cache.makeImageCacheKeyDigest(for: key, request: request)
                 if response.isPreview {
                     $0.isProgressive = true
                 }
