@@ -189,8 +189,15 @@ final class AnimatedImageFrameStore {
     /// Starting there keeps a screen of the same animation to a single window
     /// of frames, and it is what a browser does with every `img` element
     /// showing one animation.
+    ///
+    /// Only a member that is playing leads. One that is paused, or that has
+    /// finished on its last frame, isn't going anywhere for the new player to
+    /// keep up with, and starting where it stopped would only cut the
+    /// animation short: a copy of a sticker that plays once would show its
+    /// last frame and nothing else. Players that start together start on the
+    /// first frame together, so they still share a window.
     func leadingIndex() -> Int? {
-        liveMembers.first(where: \.keepsFullBuffer)?.currentFrameIndex
+        liveMembers.first(where: \.isPlaying)?.currentFrameIndex
     }
 
     // MARK: Frames

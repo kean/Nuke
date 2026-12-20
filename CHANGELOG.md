@@ -29,6 +29,9 @@
 - Fix a request with `allowsConstrainedNetworkAccess` or `allowsExpensiveNetworkAccess` set to `false` sharing a download with one without it – https://github.com/kean/Nuke/pull/1139
 - Fix `ImageProcessors/Tint` and the processors that draw a border sharing cache keys between a color outside sRGB, such as a P3 red, and the sRGB color it's clamped to – https://github.com/kean/Nuke/pull/1138
 - Fix `ImageProcessors/Resize/init(width:unit:upscale:)` and `init(height:unit:upscale:)` sharing disk cache keys with a `Resize` to a size with `9999` in the other dimension, and with the images capped at that size before 13.2.3 – https://github.com/kean/Nuke/pull/1138
+- Fix `AnimatedImageView` dropping the `onFrame`, `onLoop` and `onFinish` handlers and the pause of its `player` when it grows and decodes the frames again – https://github.com/kean/Nuke/pull/1144
+- Fix a new copy of a finished play-once animation starting on its last frame and never playing – https://github.com/kean/Nuke/pull/1144
+- Fix the intrinsic content size of `AnimatedImageView` shrinking when downsampled frames replace the poster – https://github.com/kean/Nuke/pull/1144
 
 ## Nuke 14.0.1
 

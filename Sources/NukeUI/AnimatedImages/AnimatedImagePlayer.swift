@@ -207,17 +207,31 @@ public final class AnimatedImagePlayer: ObservableObject {
         display(frameAt: index)
     }
 
-    /// Picks up where another player of the same animation left off.
+    /// Picks up where another player of the same animation left off: on its
+    /// frame, in its loop, playing or paused, and with its handlers.
     ///
     /// ``AnimatedImageView`` builds a player of its own whenever it outgrows
     /// the size its frames were decoded for; without this the animation would
-    /// start over every time the view was resized.
+    /// start over every time the view was resized. The app reaches that player
+    /// through ``AnimatedImageView/player``, so what it set there – a handler,
+    /// a pause – is the app's, not the old player's, and carries over too.
     func resume(from player: AnimatedImagePlayer) {
+        // Before the seek, so that a frame it finds already decoded at the new
+        // size reaches `onFrame` the way one decoded later would.
+        onFrame = player.onFrame
+        onLoop = player.onLoop
+        onFinish = player.onFinish
         completedLoopCount = player.completedLoopCount
         seek(toFrame: player.currentFrameIndex)
         // After the seek, which clears it: an animation that has played all of
         // its loops stays finished at its new size.
         isFinished = player.isFinished
+        // Paused in place keeps the full buffer, so that resuming doesn't
+        // stall; nobody watching keeps two frames.
+        keepsFullBuffer = player.keepsFullBuffer
+        if player.isPlaying {
+            play()
+        }
     }
 
     // MARK: Memory
@@ -510,18 +524,35 @@ public final class AnimatedImagePlayer: ObservableObject {
         if didLoop { onLoop?(completedLoopCount) }
     }
 
+    /// Wraps a frame in an image as many points across as the animation,
+    /// whatever size it was decoded at.
+    ///
+    /// A frame downsampled for a small view has a fraction of the pixels, and
+    /// wrapped at the scale of the still it replaces it would be that fraction
+    /// of the size: the view's intrinsic content size would drop the moment
+    /// playback started, and change again every time the view decoded the
+    /// frames at another size.
     private func makeImage(_ cgImage: CGImage) -> PlatformImage {
+        // Where the frames can't be scaled, they are drawn as they are rather
+        // than at an infinite size.
+        let scale = options.scale > 0 ? options.scale : 1
+        let canvas = animation.size
 #if canImport(UIKit)
-        UIImage(cgImage: cgImage, scale: options.scale, orientation: .up)
+        // One scale for both sides, so it is worked out from the longest one,
+        // which the decoder sizes exactly: the other one is as close as a
+        // whole number of pixels gets. A frame decoded whole keeps the scale
+        // as it is, rather than one a division away from it.
+        let longestSide = max(canvas.width, canvas.height)
+        let pixels = CGFloat(max(cgImage.width, cgImage.height))
+        let frameScale = longestSide > 0 && pixels != longestSide ? scale * pixels / longestSide : scale
+        return UIImage(cgImage: cgImage, scale: frameScale, orientation: .up)
 #else
         // `NSImage` has no scale: it has a size in points and a bitmap in
-        // pixels. Built at the pixel size it draws too large wherever nothing
-        // rescales it, `imageScaling` of `.scaleNone` being the case.
-        let scale = options.scale > 0 ? options.scale : 1
-        return NSImage(cgImage: cgImage, size: NSSize(
-            width: CGFloat(cgImage.width) / scale,
-            height: CGFloat(cgImage.height) / scale
-        ))
+        // pixels, so it can be given the animation's size outright. Built at
+        // the pixel size it draws too large wherever nothing rescales it,
+        // `imageScaling` of `.scaleNone` being the case.
+        let size = canvas.width > 0 && canvas.height > 0 ? canvas : CGSize(width: cgImage.width, height: cgImage.height)
+        return NSImage(cgImage: cgImage, size: NSSize(width: size.width / scale, height: size.height / scale))
 #endif
     }
 
@@ -625,8 +656,9 @@ extension AnimatedImagePlayer {
         public var frameTransform: AnimatedImageFrameTransform?
 
         /// Whether the player starts on the frame the other players of the
-        /// same animation are showing, rather than on the first one. `true` by
-        /// default.
+        /// same animation are playing, rather than on the first one. `true` by
+        /// default. A copy that is paused, or has finished, has nothing to
+        /// keep up with, and a player starts on the first frame beside it.
         ///
         /// When the playheads agree, one window of frames covers every copy of
         /// an animation on screen. It is also what a browser does: every `img`
