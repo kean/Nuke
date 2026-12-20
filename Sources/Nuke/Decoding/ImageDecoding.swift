@@ -102,7 +102,10 @@ private func makeImageResponse(_ container: ImageContainer, context: ImageDecodi
     // Marked on every platform: whether to decompress is up to the pipeline
     // (`isDecompressionEnabled`, which is off on macOS by default) and its
     // delegate, so that turning it on works on macOS too.
-    if context.request.thumbnail == nil && !container.isPreview {
+    //
+    // Unless the decoder has set the mark itself, as one does for an image
+    // that's a bitmap already: decompression would only copy it.
+    if context.request.thumbnail == nil && !container.isPreview && ImageDecompression.isDecompressionNeeded(for: container.image) == nil {
         ImageDecompression.setDecompressionNeeded(true, for: container.image)
     }
     return ImageResponse(container: container, request: context.request, urlResponse: context.urlResponse, cacheType: context.cacheType)
