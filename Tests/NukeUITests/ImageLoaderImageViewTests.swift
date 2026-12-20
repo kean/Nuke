@@ -75,6 +75,31 @@ struct ImageLoaderImageViewTests {
         #expect(imageView.image === response.image)
     }
 
+    /// A cell configured again for the image it's loading keeps the task, and
+    /// its owner can have cleared the image view in `prepareForReuse`.
+    @Test func loadingTheSameImageAgainDisplaysTheNewPlaceholder() async throws {
+        // Given
+        dataLoader.isSuspended = true
+        let first = ImageLoader.load(Test.request, into: imageView, presentation: .init(placeholder: placeholder), pipeline: pipeline)
+
+        // When
+        imageView.image = nil
+        let otherPlaceholder = Test.rgbImage(width: 8, height: 8)
+        let second = ImageLoader.load(Test.request, into: imageView, presentation: .init(placeholder: otherPlaceholder))
+
+        // Then the task keeps running, and the view displays the new placeholder
+        #expect(second.task === first.task)
+        #expect(imageView.image === otherPlaceholder)
+
+        // When the image arrives
+        dataLoader.isSuspended = false
+        let response = try await second.response
+
+        // Then it replaces the placeholder
+        #expect(imageView.image === response.image)
+        #expect(dataLoader.createdTaskCount == 1)
+    }
+
     @Test func previousImageIsClearedWhenNewLoadStarts() async throws {
         // Given
         _ = try await ImageLoader.load(Test.request, into: imageView, pipeline: pipeline).response
