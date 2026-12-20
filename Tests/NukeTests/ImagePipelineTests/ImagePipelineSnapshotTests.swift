@@ -152,7 +152,25 @@ struct ImagePipelineSnapshotTests {
         #expect(snapshot.description.contains(" · invalidated"))
     }
 
-    /// `po` can't `await`: it prints what doesn't need the actor.
+    /// `po` on a thread stopped in the debugger, which isn't running a task,
+    /// can wait for the actor: it prints the snapshot.
+    @Test func debugDescriptionOutsideATaskIsTheSnapshot() async throws {
+        dataLoader.isSuspended = true
+        let pipeline = makePipeline()
+        let task = pipeline.imageTask(with: Test.request)
+        _ = await snapshot(of: pipeline, untilTaskCount: 1)
+
+        let description = await withCheckedContinuation { continuation in
+            Thread { continuation.resume(returning: pipeline.diagnostics.debugDescription) }.start()
+        }
+
+        #expect(description.hasPrefix("ImagePipeline \(pipeline.id.uuidString.prefix(8)) · 1 task\n"), "printed: \(description)")
+        #expect(description.contains("  #\(task.taskID) · "), "printed: \(description)")
+        task.cancel()
+    }
+
+    /// In a task, which is where the actor runs, it prints what doesn't need
+    /// the actor.
     @Test func debugDescriptionDescribesWhatItCanWithoutTheActor() async {
         let cache = ImageCache()
         cache[ImageCacheKey(key: "a")] = Test.container

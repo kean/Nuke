@@ -63,7 +63,7 @@ disk cache: none
   #8 · normal · http://example.com/slow-3.jpg?…
 ```
 
-In the debugger, where you can't `await`, `po ImagePipeline.shared.diagnostics` prints what doesn't need the pipeline actor: the caches, and the limit of every queue with the ones that are suspended. The tasks belong to the actor, and only the snapshot reads them.
+In the debugger, where you can't `await`, `po ImagePipeline.shared.diagnostics` prints the same report: it waits up to two seconds for the pipeline actor. In a Swift task, where the actor runs, it doesn't wait, and prints what doesn't need the actor: the caches, and the limit of every queue with the ones that are suspended.
 
 A queue at its limit with work pending means the pipeline is busy, and a task waits for a slot. A queue marked `suspended` starts nothing until ``TaskQueue/isSuspended`` is set back. A queue with free slots and a task that doesn't finish means the task is waiting on the server.
 

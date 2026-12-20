@@ -3,6 +3,7 @@
 // Copyright (c) 2015-2026 Alexander Grebenyuk (github.com/kean).
 
 import Foundation
+import os
 
 extension ImagePipeline.Diagnostics {
     /// What the pipeline is doing right now: the tasks in flight, how much
@@ -132,21 +133,26 @@ extension ImagePipeline.Diagnostics.Snapshot.ActiveTask {
 // MARK: - Debugger
 
 extension ImagePipeline.Diagnostics: CustomDebugStringConvertible {
-    /// What can be told about the pipeline without waiting for its actor,
-    /// for a place that can't `await`:
+    /// The ``ImagePipeline/Diagnostics-swift.struct/snapshot()`` for a place
+    /// that can't `await`, which is where it's needed most:
     ///
     /// ```
     /// (lldb) po ImagePipeline.shared.diagnostics
     /// ```
     ///
-    /// It prints the caches and the queues, with the ones that are suspended,
-    /// which start nothing. The tasks, and what the queues are running,
-    /// belong to ``ImagePipelineActor``, and only
-    /// ``ImagePipeline/Diagnostics-swift.struct/snapshot()`` reads them.
-    /// Waiting for the actor here would stall the caller for as long as the
-    /// actor is busy, and forever on the actor itself, where `print` is
-    /// called from a delegate method.
+    /// The tasks belong to ``ImagePipelineActor``. Outside a Swift task, such
+    /// as on a thread stopped in the debugger, this blocks the thread until
+    /// the actor reads them, for up to two seconds: lldb lets the other
+    /// threads run while it evaluates an expression. In a task, where the
+    /// actor itself runs, and where `print` is called from a delegate
+    /// method, the wait could be for itself, so it prints only what can be
+    /// read without the actor: the caches, and the queues with the ones that
+    /// are suspended.
     public var debugDescription: String {
+        let isInTask = withUnsafeCurrentTask { $0 != nil }
+        if !isInTask, let snapshot = waitForSnapshot(timeout: .seconds(2)) {
+            return snapshot
+        }
         let configuration = pipeline.configuration
         var lines = ["ImagePipeline \(pipeline.id.uuidString.prefix(8))"]
         let queues = pipeline.queues
@@ -156,8 +162,22 @@ extension ImagePipeline.Diagnostics: CustomDebugStringConvertible {
         }
         lines.append(Snapshot.memoryCacheLine(pipeline.memoryCacheSnapshot))
         lines.append(Snapshot.diskCacheLine(hasDataCache: configuration.dataCache != nil))
-        lines.append("tasks: print(await pipeline.diagnostics.snapshot())")
+        lines.append(isInTask ? "tasks: print(await pipeline.diagnostics.snapshot())" : "tasks: the pipeline actor didn't respond")
         return lines.joined(separator: "\n")
+    }
+
+    private func waitForSnapshot(timeout: DispatchTimeInterval) -> String? {
+        let semaphore = DispatchSemaphore(value: 0)
+        let description = OSAllocatedUnfairLock<String?>(initialState: nil)
+        Task { @ImagePipelineActor [pipeline] in
+            let value = pipeline.makeSnapshot().description
+            description.withLock { $0 = value }
+            semaphore.signal()
+        }
+        guard semaphore.wait(timeout: .now() + timeout) == .success else {
+            return nil
+        }
+        return description.withLock { $0 }
     }
 }
 
