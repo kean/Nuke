@@ -87,10 +87,14 @@ extension ImageDecoders {
                   let cgImage = draw(page) else {
                 throw ImageDecodingError.unknown
             }
+            let image = makeImage(from: cgImage)
+            // The page is drawn into a bitmap already, which decompression
+            // would only copy.
+            ImageDecompression.setDecompressionNeeded(false, for: image)
             // `data` stays empty, as it does for any image that isn't animated:
             // the disk cache gets the document from the pipeline, and nothing
             // reads it from the container.
-            return ImageContainer(image: makeImage(from: cgImage), type: .pdf)
+            return ImageContainer(image: image, type: .pdf)
         }
 
         private func draw(_ page: CGPDFPage) -> CGImage? {

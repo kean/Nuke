@@ -532,6 +532,25 @@ struct ImagePipelinePDFTests {
         expectColors(try cornerColors(of: response.image), [red, green, yellow, blue])
     }
 
+    @Test func thePageIsNotDecompressedAgain() async throws {
+        // GIVEN a pipeline that decompresses images
+        respond(with: Test.pdf(pages: [quadrants()]))
+        let delegate = DecompressionCountingDelegate()
+        let pipeline = ImagePipeline(delegate: delegate) {
+            $0.dataLoader = dataLoader
+            $0.imageCache = nil
+            $0.makeImageDecoder = { [registry] in registry.decoder(for: $0) }
+            $0.isDecompressionEnabled = true
+        }
+
+        // WHEN
+        let response = try await pipeline.imageTask(with: request(scale: 2)).response
+
+        // THEN the page, drawn into a bitmap already, isn't copied into another
+        #expect(delegate.count == 0)
+        #expect(response.image.cgImage?.width == 400)
+    }
+
     @Test func otherImagesKeepTheDefaultDecoder() async throws {
         let response = try await makePipeline().imageTask(with: Test.url).response
         #expect(response.container.type == .jpeg)
@@ -675,6 +694,19 @@ struct ImagePipelinePDFTests {
         // The pipeline still works
         let response = try await pipeline.imageTask(with: Test.url).response
         #expect(response.image.cgImage?.width == 2_000)
+    }
+}
+
+/// Counts the images the pipeline asks to decompress.
+private final class DecompressionCountingDelegate: ImagePipeline.Delegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+
+    var count: Int { lock.withLock { _count } }
+
+    func shouldDecompress(response: ImageResponse, for request: ImageRequest, pipeline: ImagePipeline) -> Bool {
+        lock.withLock { _count += 1 }
+        return true
     }
 }
 
