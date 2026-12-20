@@ -125,6 +125,38 @@ extension ImageTask {
             self.jobs = jobs
         }
 
+        /// Decodes the same keys the synthesized decoder would, and rejects a
+        /// ``duration`` that isn't a length of time: a record can come from a
+        /// file that was cut short or edited, and the arithmetic on it is
+        /// better refused here than trapped on later.
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let duration = try container.decode(TimeInterval.self, forKey: .duration)
+            guard duration.isFinite, duration >= 0 else {
+                throw DecodingError.dataCorruptedError(forKey: .duration, in: container, debugDescription: "The duration of a task is a length of time, not \(duration)")
+            }
+            self.duration = duration
+            self.schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+            self.pipelineID = try container.decode(UUID.self, forKey: .pipelineID)
+            self.taskID = try container.decode(UInt64.self, forKey: .taskID)
+            self.kind = try container.decode(Kind.self, forKey: .kind)
+            self.label = try container.decodeIfPresent(String.self, forKey: .label)
+            self.request = try container.decode(RequestSummary.self, forKey: .request)
+            self.createdAt = try container.decode(TimeInterval.self, forKey: .createdAt)
+            self.startedAt = try container.decodeIfPresent(TimeInterval.self, forKey: .startedAt)
+            self.endedAt = try container.decode(TimeInterval.self, forKey: .endedAt)
+            self.outcome = try container.decode(ImagePipeline.Diagnostics.Outcome.self, forKey: .outcome)
+            self.error = try container.decodeIfPresent(ImagePipeline.Diagnostics.ErrorSummary.self, forKey: .error)
+            self.source = try container.decodeIfPresent(ImagePipeline.Diagnostics.Source.self, forKey: .source)
+            self.isCoalesced = try container.decode(Bool.self, forKey: .isCoalesced)
+            self.rootJobID = try container.decodeIfPresent(UInt64.self, forKey: .rootJobID)
+            self.previewCount = try container.decode(Int.self, forKey: .previewCount)
+            self.priorityHistory = try container.decode([ImagePipeline.Diagnostics.PriorityChange].self, forKey: .priorityHistory)
+            self.bytes = try container.decodeIfPresent(Bytes.self, forKey: .bytes)
+            self.image = try container.decodeIfPresent(ImageSummary.self, forKey: .image)
+            self.jobs = try container.decode([ImagePipeline.Diagnostics.Job].self, forKey: .jobs)
+        }
+
         /// The kind of a task.
         @nonexhaustive
         public enum Kind: String, Sendable, ImageDiagnosticsStringEnum {

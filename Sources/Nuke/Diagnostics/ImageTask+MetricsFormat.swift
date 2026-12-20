@@ -751,9 +751,10 @@ extension ImageTask.Metrics {
     /// short for a cell keeps a mark, on the edge it happened at.
     private func chart(of row: Row) -> String {
         var cells = [Character](repeating: " ", count: Self.chartWidth)
-        guard let span = row.span, duration > 0 else { return String(cells) }
         let width = Double(Self.chartWidth)
         let scale = width / duration
+        // A duration too small to divide by draws nothing, the way a zero does.
+        guard let span = row.span, duration > 0, scale.isFinite else { return String(cells) }
         let start = min(max(0, (span.from - createdAt) * scale), width)
         let end = min(max(start, (span.to - createdAt) * scale), width)
         // A cell goes to the row that covers its middle. Rounding outwards
@@ -786,10 +787,11 @@ extension ImageTask.Metrics {
     }
 
     /// A share of the task. Nothing under half a percent, which would print
-    /// as a zero that isn't one.
+    /// as a zero that isn't one, and nothing over the whole, which only a
+    /// record whose duration disagrees with its stages can ask for.
     private func percent(_ share: Double) -> String? {
-        guard share >= 0.005 else { return nil }
-        return "\(Int((share * 100).rounded()))%"
+        guard share >= 0.005 else { return nil } // NaN fails it too
+        return "\(Int((min(share, 1) * 100).rounded()))%"
     }
 
     /// A duration for a title or a detail: milliseconds, and seconds once

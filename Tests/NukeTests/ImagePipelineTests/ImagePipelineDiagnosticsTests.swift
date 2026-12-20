@@ -785,6 +785,36 @@ struct ImagePipelineDiagnosticsTests {
         }
     }
 
+    /// The time a task took is a length of time: a file that says otherwise
+    /// is corrupt, and a reader should find out when it opens it, not when it
+    /// does arithmetic on it.
+    @Test(arguments: ["-1", "-0.001"])
+    func decodingRejectsADurationThatIsNotATime(duration: String) throws {
+        let json = """
+        {"schemaVersion":3,"pipelineID":"00000000-0000-0000-0000-000000000000","taskID":1,"kind":"image",
+         "request":{"processors":[],"options":[],"priority":"normal"},
+         "createdAt":0,"endedAt":0,"duration":\(duration),"outcome":"success","isCoalesced":false,
+         "previewCount":0,"priorityHistory":[],"jobs":[]}
+        """
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(ImageTask.Metrics.self, from: Data(json.utf8))
+        }
+    }
+
+    @Test func decodingRejectsADurationThatIsNotANumber() throws {
+        let json = """
+        {"schemaVersion":3,"pipelineID":"00000000-0000-0000-0000-000000000000","taskID":1,"kind":"image",
+         "request":{"processors":[],"options":[],"priority":"normal"},
+         "createdAt":0,"endedAt":0,"duration":"inf","outcome":"success","isCoalesced":false,
+         "previewCount":0,"priorityHistory":[],"jobs":[]}
+        """
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(ImageTask.Metrics.self, from: Data(json.utf8))
+        }
+    }
+
     // MARK: - Cache Key Digests
 
     @Test func digestIsTheSameInEveryProcess() {
