@@ -61,10 +61,11 @@ extension ImagePipeline.Diagnostics {
             return TaskRecord(task: task, recorder: self, signposter: signposter)
         }
 
+        /// Starts recording a job. A job is recorded when the task or the job
+        /// that creates it is, rather than by the switch, so a task is either
+        /// recorded in full or not at all however the switch flips meanwhile.
         func makeJobRecord(kind: Job.Kind, request: ImageRequest) -> JobRecord {
             nextJobID += 1
-            // The jobs are recorded with the switch off, but not signposted.
-            let signposter = signposter.flatMap { isEnabled ? $0 : nil }
             return JobRecord(id: nextJobID, kind: kind, request: request, recorder: self, signposter: signposter)
         }
 
@@ -101,6 +102,9 @@ extension ImagePipeline.Diagnostics {
         let createdAt: TimeInterval
         private(set) var startedAt: TimeInterval?
         private(set) var rootJob: JobRecord?
+        /// The task joined work a task the switch left out had started, which
+        /// has no record to attach to.
+        var didJoinUnrecordedWork = false
         var previewCount = 0
         private var priorityHistory: [PriorityChange] = []
         private let signposter: OSSignposter?
@@ -180,7 +184,7 @@ extension ImagePipeline.Diagnostics {
                 outcome: outcome,
                 error: error,
                 source: source,
-                isCoalesced: jobs.contains { $0.joinedAt != nil },
+                isCoalesced: didJoinUnrecordedWork || jobs.contains { $0.joinedAt != nil },
                 rootJobID: rootJob?.id,
                 previewCount: previewCount,
                 priorityHistory: priorityHistory,

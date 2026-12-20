@@ -263,6 +263,11 @@ extension AsyncTask {
     @ImagePipelineActor struct Publisher {
         fileprivate let task: AsyncTask
 
+        /// `true` if the diagnostics record the job.
+        var isRecorded: Bool {
+            task.diagnostics != nil
+        }
+
         /// Attaches the subscriber to the task.
         /// - note: Returns `nil` if the task is already disposed.
         func subscribe(priority: TaskPriority = .normal, subscriber: any ImageTaskSubscribers, _ closure: @escaping (Event) -> Void) -> TaskSubscription? {

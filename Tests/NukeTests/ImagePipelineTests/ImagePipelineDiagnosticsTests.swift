@@ -45,6 +45,15 @@ struct ImagePipelineDiagnosticsTests {
         #expect(task2.metrics != nil)
     }
 
+    /// Paused, the pipeline does what it does with diagnostics off: it
+    /// creates no records, so a lookup asks the delegate nothing more.
+    @Test func runtimeSwitchOffAsksTheDelegateWhatDiagnosticsOffDo() async throws {
+        let off = try await delegateCalls(isDiagnosticsEnabled: false) { _ in }
+        let paused = try await delegateCalls(isDiagnosticsEnabled: true) { $0.diagnostics.isEnabled = false }
+
+        #expect(paused == off)
+    }
+
     @Test func theEnvironmentVariableIsReadAsAFlag() {
         #expect(!ImagePipeline.Diagnostics.isEnabled(in: [:]))
         #expect(ImagePipeline.Diagnostics.isEnabled(in: ["NUKE_DIAGNOSTICS_ENABLED": "1"]))
@@ -132,6 +141,68 @@ struct ImagePipelineDiagnosticsTests {
         }
 
         #expect(lines.isEmpty)
+    }
+
+    // MARK: - Delegate Calls
+
+    /// The calls a memory hit and a disk hit make to a delegate that picks the
+    /// caches and the keys, by name.
+    private func delegateCalls(isDiagnosticsEnabled: Bool, _ configure: (ImagePipeline) -> Void) async throws -> [String: Int] {
+        let imageCache = MockImageCache()
+        let dataCache = MockDataCache()
+        let delegate = CacheCountingDelegate(imageCache: imageCache, dataCache: dataCache)
+        let pipeline = ImagePipeline(delegate: delegate) {
+            $0.dataLoader = dataLoader
+            $0.imageCache = imageCache
+            $0.dataCache = dataCache
+            $0.isDiagnosticsEnabled = isDiagnosticsEnabled
+        }
+        configure(pipeline)
+        let diskRequest = ImageRequest(url: URL(string: "https://example.com/disk.jpeg"))
+        imageCache[pipeline.cache.makeImageCacheKey(for: Test.request)] = Test.container
+        dataCache.store[pipeline.cache.makeDataCacheKey(for: diskRequest)] = Test.data
+        delegate.reset()
+
+        let memoryHit = try await pipeline.imageTask(with: Test.request).response
+        #expect(memoryHit.cacheType == .memory)
+        let diskHit = try await pipeline.imageTask(with: diskRequest).response
+        #expect(diskHit.cacheType == .disk)
+        #expect(dataLoader.createdTaskCount == 0)
+        return delegate.calls
+    }
+
+    /// A recording looks up what the pipeline looks up, with the key the
+    /// lookup computed, so a delegate that counts or logs its calls sees the
+    /// same pipeline with diagnostics on and off.
+    @Test func lookupsAskTheDelegateOnceWithDiagnosticsOn() async throws {
+        let off = try await delegateCalls(isDiagnosticsEnabled: false) { _ in }
+        let on = try await delegateCalls(isDiagnosticsEnabled: true) { _ in }
+
+        #expect(on == off)
+        #expect(off["cacheKey", default: 0] > 0)
+        #expect(off["imageCache", default: 0] > 0)
+        #expect(off["dataCache", default: 0] > 0)
+    }
+
+    /// The digest names the key the lookup used, whoever made it.
+    @Test func lookupDigestsTheCustomKey() async throws {
+        let imageCache = MockImageCache()
+        let delegate = CacheCountingDelegate(imageCache: imageCache, dataCache: nil, cacheKey: "custom-key")
+        let pipeline = ImagePipeline(delegate: delegate) {
+            $0.dataLoader = dataLoader
+            $0.imageCache = imageCache
+            $0.dataCache = nil
+            $0.isDiagnosticsEnabled = true
+        }
+        imageCache[ImageCacheKey(key: "custom-key")] = Test.container
+
+        let task = pipeline.imageTask(with: Test.request)
+        _ = try await task.response
+
+        let lookup = try #require(task.metrics?.jobs.first?.stages.first)
+        #expect(lookup.kind == .memoryLookup)
+        #expect(lookup.result == .hit)
+        #expect(lookup.cacheKey == diagnosticsDigest(of: "custom-key"))
     }
 
     // MARK: - Sources and Stages
@@ -1266,5 +1337,47 @@ struct ImagePipelineDiagnosticsTests {
         #expect(download.urlSessionTaskID != nil)
         #expect(download.urlSessionMetrics != nil)
         #expect(metrics.urlSessionMetrics != nil)
+    }
+}
+
+/// Counts the delegate calls that pick a cache and the key to look up.
+private final class CacheCountingDelegate: ImagePipeline.Delegate, @unchecked Sendable {
+    private let imageCache: any ImageCaching
+    private let dataCache: (any DataCaching)?
+    private let customKey: String?
+    private let lock = NSLock()
+    private var _calls: [String: Int] = [:]
+
+    var calls: [String: Int] { lock.withLock { _calls } }
+
+    init(imageCache: any ImageCaching, dataCache: (any DataCaching)?, cacheKey: String? = nil) {
+        self.imageCache = imageCache
+        self.dataCache = dataCache
+        self.customKey = cacheKey
+    }
+
+    func reset() {
+        lock.withLock { _calls = [:] }
+    }
+
+    fileprivate func count(_ name: String) {
+        lock.withLock { _calls[name, default: 0] += 1 }
+    }
+}
+
+extension CacheCountingDelegate {
+    func imageCache(for request: ImageRequest, pipeline: ImagePipeline) -> (any ImageCaching)? {
+        count("imageCache")
+        return imageCache
+    }
+
+    func dataCache(for request: ImageRequest, pipeline: ImagePipeline) -> (any DataCaching)? {
+        count("dataCache")
+        return dataCache
+    }
+
+    func cacheKey(for request: ImageRequest, pipeline: ImagePipeline) -> String? {
+        count("cacheKey")
+        return customKey
     }
 }

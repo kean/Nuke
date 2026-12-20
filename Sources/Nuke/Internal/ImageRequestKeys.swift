@@ -42,6 +42,11 @@ final class MemoryCacheKey: Hashable, Sendable {
         self._hashValue = hasher.finalize()
     }
 
+    /// The key a delegate returned from `cacheKey(for:pipeline:)`, if it did.
+    var customKey: String? {
+        isCustomKey ? key : nil
+    }
+
     func hash(into hasher: inout Hasher) {
         hasher.combine(_hashValue)
     }

@@ -233,7 +233,11 @@ public final class ImagePipeline: Sendable {
         if let startedAt {
             task._diagnostics?.didStart(at: startedAt)
         }
-        let worker = isDataTask ? makeTaskLoadData(for: task.request) : makeTaskLoadImage(for: task.request)
+        let isRecorded = task._diagnostics != nil
+        let worker = isDataTask ? makeTaskLoadData(for: task.request, isRecorded: isRecorded) : makeTaskLoadImage(for: task.request, isRecorded: isRecorded)
+        if isRecorded, !worker.isRecorded {
+            task._diagnostics?.didJoinUnrecordedWork = true
+        }
         // Important: the task has to be registered and reported as started
         // _before_ it subscribes to the worker. The worker can finish the task
         // synchronously (memory cache hit, local resource, and other paths that
@@ -300,27 +304,32 @@ public final class ImagePipeline: Sendable {
     // and `loadData()` with the same request, only one `TaskFetchOriginalImageData`
     // is created. The work is split between tasks to minimize any duplicated work.
 
-    func makeTaskLoadImage(for request: ImageRequest) -> AsyncTask<ImageResponse, Error>.Publisher {
+    //
+    // `isRecorded` says whether the task or the job asking for the work is
+    // recorded by the diagnostics. A job it creates is recorded with it, and
+    // one that already exists keeps what its creator decided.
+
+    func makeTaskLoadImage(for request: ImageRequest, isRecorded: Bool) -> AsyncTask<ImageResponse, Error>.Publisher {
         tasksLoadImage.publisherForKey(TaskLoadImageKey(request)) {
-            TaskLoadImage(self, request, kind: .loadImage)
+            TaskLoadImage(self, request, kind: .loadImage, isRecorded: isRecorded)
         }
     }
 
-    func makeTaskLoadData(for request: ImageRequest) -> AsyncTask<ImageResponse, Error>.Publisher {
+    func makeTaskLoadData(for request: ImageRequest, isRecorded: Bool) -> AsyncTask<ImageResponse, Error>.Publisher {
         tasksLoadData.publisherForKey(TaskLoadImageKey(request)) {
-            TaskLoadData(self, request, kind: .loadData)
+            TaskLoadData(self, request, kind: .loadData, isRecorded: isRecorded)
         }
     }
 
-    func makeTaskFetchOriginalImage(for request: ImageRequest) -> AsyncTask<ImageResponse, Error>.Publisher {
+    func makeTaskFetchOriginalImage(for request: ImageRequest, isRecorded: Bool) -> AsyncTask<ImageResponse, Error>.Publisher {
         tasksFetchOriginalImage.publisherForKey(TaskFetchOriginalImageKey(request)) {
-            TaskFetchOriginalImage(self, request, kind: .fetchOriginalImage)
+            TaskFetchOriginalImage(self, request, kind: .fetchOriginalImage, isRecorded: isRecorded)
         }
     }
 
-    func makeTaskFetchOriginalData(for request: ImageRequest) -> AsyncTask<(Data, URLResponse?), Error>.Publisher {
+    func makeTaskFetchOriginalData(for request: ImageRequest, isRecorded: Bool) -> AsyncTask<(Data, URLResponse?), Error>.Publisher {
         tasksFetchOriginalData.publisherForKey(TaskFetchOriginalDataKey(request)) {
-            TaskFetchOriginalData(self, request, kind: .fetchOriginalData)
+            TaskFetchOriginalData(self, request, kind: .fetchOriginalData, isRecorded: isRecorded)
         }
     }
 
