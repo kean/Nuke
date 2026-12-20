@@ -244,6 +244,13 @@ class AsyncTask<Value: Sendable, Error: Sendable>: AsyncTaskSubscriptionDelegate
             operation?.cancel()
             dependency.take()?.unsubscribe()
             onCancelled?()
+        } else {
+            // Dropped rather than unsubscribed: the dependency keeps running.
+            // A task finishes with the last event of its dependency, which has
+            // already let go of it. One that finished first would otherwise
+            // hold its dependency, and be held by it, until the dependency
+            // finished too: forever if it never does.
+            dependency = nil
         }
         onDisposed?()
     }

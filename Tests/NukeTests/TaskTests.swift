@@ -691,9 +691,35 @@ struct TaskTests {
         #expect(received == [.error(.init(raw: "1"))])
     }
 
-    /// A dependent task that finishes drops its subscription without
-    /// unsubscribing. Its dependency holds it until its own last event, and
-    /// must not send it any events in the meantime.
+    /// A dependent task that finishes first lets go of its dependency, which
+    /// keeps running. The two would otherwise hold each other until the
+    /// dependency finished: forever if it never does.
+    @Test func dependentTaskThatFinishesFirstLetsGoOfItsDependency() {
+        // Given
+        weak var weakDependency: AsyncTask<Int, MyError>?
+        weak var weakDependent: SimpleTask<Int, MyError>?
+        do {
+            let dependency = AsyncTask<Int, MyError>()
+            let dependent = SimpleTask<Int, MyError>()
+            weakDependency = dependency
+            weakDependent = dependent
+            dependent.dependency = dependency.publisher.subscribe(dependent) { _, _ in }
+
+            // When
+            dependent.send(value: 0, isCompleted: true)
+
+            // Then the dependency keeps running
+            #expect(!dependency.isDisposed)
+        }
+
+        // Then neither is held once nothing else holds the dependency
+        #expect(weakDependency == nil)
+        #expect(weakDependent == nil)
+    }
+
+    /// A finished task that dropped its subscription without unsubscribing
+    /// is held until the last event of its dependency, and must not be sent
+    /// any events in the meantime.
     @Test func finishedDependentTaskIsSkippedAndReleased() {
         // Given a dependency with a finished dependent task and another subscriber
         let dependency = AsyncTask<Int, MyError>()
