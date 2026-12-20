@@ -217,8 +217,14 @@ private extension ImageLoader.Presentation {
     }
 
     func runFadeIn(_ container: ImageContainer, duration: TimeInterval, in imageView: _PlatformImageView) {
+        // A cross-dissolve from what the view displays, as on UIKit. Fading in
+        // from transparent would blink an image that is already on screen,
+        // such as a preview that a better one or the final image replaces.
+        let transition = CATransition()
+        transition.type = .fade
+        transition.duration = duration
+        imageView.layer?.add(transition, forKey: "imageTransition")
         imageView.displayContainer(container)
-        imageView.layer?.animateOpacity(duration: duration)
     }
 #else
     func removeAnimations(from imageView: _PlatformImageView) {

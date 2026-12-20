@@ -190,6 +190,49 @@ struct ImageLoaderImageViewTests {
         #expect(imageView.image === container.image)
     }
 
+    /// The fade cross-dissolves from what the view displays. Fading in from
+    /// transparent would blink an image that is already on screen, such as a
+    /// preview the final image replaces.
+    @Test func fadeInDoesNotStartFromTransparent() async throws {
+        // Given a preview on screen
+#if os(macOS)
+        imageView.wantsLayer = true
+#endif
+        imageCache[Test.request] = ImageContainer(image: Test.image, isPreview: true)
+        let presentation = ImageLoader.Presentation(transition: .fadeIn(duration: 0.33))
+        var animations: [CAAnimation] = []
+        let handle = ImageLoader.load(Test.request, into: imageView, pipeline: pipeline) { imageView, state in
+            presentation.render(state, in: imageView)
+            if case .finished = state.event {
+                animations = Self.animations(of: imageView)
+            }
+        }
+        #expect(imageView.image != nil)
+
+        // When the final image replaces it
+        let response = try await handle.response
+
+        // Then
+        #expect(imageView.image === response.image)
+        let fadesFromTransparent = animations.contains {
+            guard let animation = $0 as? CABasicAnimation, animation.keyPath == "opacity" else { return false }
+            return (animation.fromValue as? NSNumber)?.floatValue == 0
+        }
+        #expect(!fadesFromTransparent)
+#if os(macOS)
+        #expect(animations.contains { ($0 as? CATransition)?.type == .fade })
+#endif
+    }
+
+    private static func animations(of imageView: _PlatformImageView) -> [CAAnimation] {
+#if os(macOS)
+        guard let layer = imageView.layer else { return [] }
+#else
+        let layer = imageView.layer
+#endif
+        return (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) }
+    }
+
     // MARK: - Rendering From a Closure
 
     @Test func presentationRendersFromAClosure() async throws {
