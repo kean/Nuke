@@ -775,7 +775,7 @@ ImageRequest(url: url, processors: [.circle(border: .init(color: .white, width: 
 
 The width is part of the cache key. If you keep it, and your policy stores processed images (`.automatic`, `.storeEncodedImages`, or `.storeAll`), the images Nuke 13 stored keep the thinner border until they're evicted, so a screen can show both.
 
-The cache keys didn't change, so the images your users have on disk survive the update.
+The cache keys didn't change, so the images your users have on disk survive the update, with three exceptions from 14.0.2: the keys of `Resize(width:)` and `Resize(height:)` now say which dimension they fit, a `Tint` or a `border` in a color outside sRGB, such as a P3 red, no longer shares its key with the sRGB color it was clamped to, and on visionOS a size given in points is now converted with the display scale, which changes it. If your policy stores processed images (`.automatic`, `.storeEncodedImages`, or `.storeAll`), those are loaded again once. The original data isn't affected.
 
 ## `localizedDescription` Describes the Failure
 

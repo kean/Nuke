@@ -279,7 +279,7 @@ ImagePipeline.shared = ImagePipeline {
 - On macOS, `isDecompressionEnabled = true` and a delegate's `shouldDecompress` and `decompress` now take effect. Check a delegate shared with iOS.
 - `ImageProcessors.Circle` and `ImageProcessors.RoundedCorners` draw a `border` at the width passed, where 13 drew half of it. If a design gives the width, keep it. Otherwise halve it to keep what shipped, and tell the owner.
 
-Also changed, with nothing to do: `imageDecodingQueue` runs 2 at a time, and the default `DataLoader` sends `ImageRequest.priority` as `URLSessionTask.priority`. The cache keys didn't change, so users keep what's on disk.
+Also changed, with nothing to do: `imageDecodingQueue` runs 2 at a time, and the default `DataLoader` sends `ImageRequest.priority` as `URLSessionTask.priority`. The cache keys didn't change, so users keep what's on disk, except, from 14.0.2, the processed images of `Resize(width:)` and `Resize(height:)`, of a `Tint` or `border` in a color outside sRGB, and on visionOS of any processor sized in points, which load again once.
 
 ## 6. Verify
 
