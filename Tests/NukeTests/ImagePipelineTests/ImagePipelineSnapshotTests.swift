@@ -152,19 +152,39 @@ struct ImagePipelineSnapshotTests {
         #expect(snapshot.description.contains(" · invalidated"))
     }
 
-    /// `po` can't `await`, and that's where the report is needed most.
-    @Test func debugDescriptionIsTheSnapshot() async {
-        dataLoader.isSuspended = true
+    /// `po` can't `await`: it prints what doesn't need the actor.
+    @Test func debugDescriptionDescribesWhatItCanWithoutTheActor() async {
+        let cache = ImageCache()
+        cache[ImageCacheKey(key: "a")] = Test.container
+        let pipeline = makePipeline { $0.imageCache = cache }
+        pipeline.configuration.imageDecodingQueue.isSuspended = true
+
+        let snapshot = await pipeline.diagnostics.snapshot().description
+        let description = pipeline.diagnostics.debugDescription
+        let lines = description.split(separator: "\n").map(String.init)
+
+        #expect(lines.first == "ImagePipeline \(pipeline.id.uuidString.prefix(8))")
+        #expect(lines.contains("  dataLoadingQueue         6 at a time"))
+        #expect(lines.contains("  imageDecodingQueue       2 at a time · suspended"))
+        #expect(lines.contains { $0.hasPrefix("memory cache: 1 image · ") && snapshot.contains($0) })
+        #expect(lines.contains("disk cache: none"))
+        #expect(lines.last == "tasks: print(await pipeline.diagnostics.snapshot())")
+    }
+
+    /// `print(pipeline.diagnostics)` from a delegate method runs on the
+    /// pipeline actor, which can't answer while it waits for itself.
+    @Test func debugDescriptionDoesNotWaitForTheActor() async {
         let pipeline = makePipeline()
+        let clock = ContinuousClock()
 
-        let task = pipeline.imageTask(with: Test.request)
-        let snapshot = await snapshot(of: pipeline, untilTaskCount: 1)
-        let diagnostics = pipeline.diagnostics
-        let description = await Task.detached { diagnostics.debugDescription }.value
+        let (description, elapsed) = await Task { @ImagePipelineActor in
+            let start = clock.now
+            let description = String(describing: pipeline.diagnostics)
+            return (description, clock.now - start)
+        }.value
 
-        #expect(description == snapshot.description)
-
-        task.cancel()
+        #expect(elapsed < .milliseconds(500), "took \(elapsed)")
+        #expect(description.hasPrefix("ImagePipeline \(pipeline.id.uuidString.prefix(8))\n"), "printed: \(description)")
     }
 
     @Test func descriptionCutsTheListOfTasksOff() async {

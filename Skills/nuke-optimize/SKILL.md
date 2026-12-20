@@ -53,7 +53,7 @@ time:  network 93.6 ms (66%) · process 42.5 ms (30%) · cache 0.5 ms · decode 
 | `process`, `decode`, `decompress` | The image is bigger than it needs to be |
 | `queue` | The task waited for a slot. Prefetching, or too many images at once |
 
-`isDiagnosticsEnabled` costs a few microseconds a task, and it sends signposts, so the same stages show up in Instruments under os_signpost. For a task that hangs, `po ImagePipeline.shared.diagnostics` in the debugger prints the queues and the memory cache.
+`isDiagnosticsEnabled` costs a few microseconds a task, and it sends signposts, so the same stages show up in Instruments under os_signpost. For a task that hangs, `print(await ImagePipeline.shared.diagnostics.snapshot())` prints the tasks in flight, the queues, and the memory cache.
 
 ## Read the code
 
