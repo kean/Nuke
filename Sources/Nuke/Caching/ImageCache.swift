@@ -130,7 +130,17 @@ extension ImageContainer {
     /// An approximation of what the image costs in memory, in bytes, and what
     /// ``ImageCache`` charges it against its cost limit.
     var memoryCost: Int {
-        memoryCost(of: image.cgImage)
+#if os(macOS)
+        // `NSImage.cgImage` picks the representation to draw in the current
+        // context on every call, which takes about 50 times as long as the rest
+        // of a cache write. A decoded image has a single representation, and
+        // it hands over its bitmap directly.
+        let representations = image.representations
+        if representations.count == 1 {
+            return memoryCost(of: representations[0].cgImage(forProposedRect: nil, context: nil, hints: nil))
+        }
+#endif
+        return memoryCost(of: image.cgImage)
     }
 
     /// - parameter cgImage: The bitmap of ``image``, for a caller that has
