@@ -578,6 +578,7 @@ struct LazyImageTests {
     /// cache would keep it after the view and the cache have let go of it.
     @Test func memoryCacheHitIsReleasedOnceTheViewLetsGoOfIt() async throws {
         let second = ImageRequest(url: URL(string: "http://test.com/second.jpeg")!)
+        let third = ImageRequest(url: URL(string: "http://test.com/third.jpeg")!)
         pipeline.cache[Test.request] = Test.container
         weak var image: PlatformImage?
         do {
@@ -597,12 +598,11 @@ struct LazyImageTests {
         await host.render()
         #expect(image != nil)
 
-        // The cache lets go of the image, and the view reloads it when it's
-        // back on screen, which drops it from the view model.
+        // The cache lets go of the image, and the view moves on to a request
+        // that it has to load, which drops it from the view model.
         pipeline.cache[second] = nil
         dataLoader.isSuspended = true
-        await host.hideContent()
-        await host.showContent(until: { dataLoader.createdTaskCount == 1 })
+        await host.update(third, until: { dataLoader.createdTaskCount == 1 })
         await host.render()
 
         #expect(image == nil)
@@ -1221,6 +1221,57 @@ struct LazyImageTests {
         #expect(completions.value == [1, 2])
     }
 
+    /// A parent that rebuilds the view with new callbacks for the same request
+    /// changes nothing the view compares, so nothing calls `onChange`, and the
+    /// running load still reports to the callbacks the view has now.
+    @Test func runningRequestUsesTheCurrentCallbacks() async {
+        dataLoader.isSuspended = true
+        let completions = Ref<[Int]>([])
+        let completed = TestExpectation()
+        let host = ViewHost(1) { version in
+            LazyImage(url: Test.url)
+                .pipeline(pipeline)
+                .onCompletion { _ in
+                    completions.value.append(version)
+                    completed.fulfill()
+                }
+        }
+        await host.render(until: { dataLoader.createdTaskCount == 1 })
+
+        await host.update(2)
+        dataLoader.isSuspended = false
+        await completed.wait()
+
+        #expect(completions.value == [2])
+        #expect(dataLoader.createdTaskCount == 1)
+        withExtendedLifetime(host) {}
+    }
+
+    /// The same goes for the transaction the image is displayed with.
+    @Test func runningRequestUsesTheCurrentTransaction() async {
+        dataLoader.isSuspended = true
+        let animations = Ref<[Bool]>([])
+        let completed = TestExpectation()
+        let host = ViewHost(Transaction(animation: nil)) { transaction in
+            LazyImage(url: Test.url, transaction: transaction) { state in
+                TransactionRecorder(hasImage: state.image != nil) {
+                    animations.value.append($0.animation != nil)
+                }
+            }
+            .pipeline(pipeline)
+            .onCompletion { _ in completed.fulfill() }
+        }
+        await host.render(until: { dataLoader.createdTaskCount == 1 })
+
+        await host.update(Transaction(animation: .linear(duration: 0.1)))
+        dataLoader.isSuspended = false
+        await completed.wait()
+        await host.render(until: { !animations.value.isEmpty })
+
+        #expect(animations.value.first == true)
+        withExtendedLifetime(host) {}
+    }
+
     @Test func newRequestStartedWhenPipelineChanges() async {
         let otherDataLoader = MockDataLoader()
         let otherPipeline = ImagePipeline {
@@ -1487,6 +1538,29 @@ struct LazyImageTests {
         #expect(dataLoader.createdTaskCount == 1)
     }
 }
+
+/// Reports the transaction of every update that shows an image: a
+/// representable is the one view that is handed it.
+private struct TransactionRecorder {
+    let hasImage: Bool
+    let record: (Transaction) -> Void
+
+    fileprivate func update(_ transaction: Transaction) {
+        if hasImage { record(transaction) }
+    }
+}
+
+#if os(macOS)
+extension TransactionRecorder: NSViewRepresentable {
+    func makeNSView(context: Context) -> HostedView { HostedView() }
+    func updateNSView(_ view: HostedView, context: Context) { update(context.transaction) }
+}
+#else
+extension TransactionRecorder: UIViewRepresentable {
+    func makeUIView(context: Context) -> HostedView { HostedView() }
+    func updateUIView(_ view: HostedView, context: Context) { update(context.transaction) }
+}
+#endif
 
 /// A processor whose identifier can change after it's added to a request.
 private final class MutableIdentifierProcessor: ImageProcessing, @unchecked Sendable {

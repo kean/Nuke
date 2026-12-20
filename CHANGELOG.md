@@ -29,6 +29,11 @@
 - Fix a request with `allowsConstrainedNetworkAccess` or `allowsExpensiveNetworkAccess` set to `false` sharing a download with one without it – https://github.com/kean/Nuke/pull/1139
 - Fix `ImageProcessors/Tint` and the processors that draw a border sharing cache keys between a color outside sRGB, such as a P3 red, and the sRGB color it's clamped to – https://github.com/kean/Nuke/pull/1138
 - Fix `ImageProcessors/Resize/init(width:unit:upscale:)` and `init(height:unit:upscale:)` sharing disk cache keys with a `Resize` to a size with `9999` in the other dimension, and with the images capped at that size before 13.2.3 – https://github.com/kean/Nuke/pull/1138
+- Fix `LazyImage` calling the `onStart` and `onCompletion` closures of an earlier update when its parent rebuilds it for the same request – https://github.com/kean/Nuke/pull/1145
+- Fix `ImageLoader/load(_:into:pipeline:render:)` rendering nothing until the next event when it keeps the running task for the same image – https://github.com/kean/Nuke/pull/1145
+- Fix NukeExtensions restarting the download when a view is configured again for the image it's still loading – https://github.com/kean/Nuke/pull/1145
+- Fix the `.fadeIn` transition of `ImageLoader/Presentation` fading a replaced image in from transparent on macOS – https://github.com/kean/Nuke/pull/1145
+- Fix `LazyImage` drawing the placeholder and loading again on reappear when the memory cache dropped the image it still holds – https://github.com/kean/Nuke/pull/1145
 
 ## Nuke 14.0.1
 

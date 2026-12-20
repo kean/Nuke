@@ -548,6 +548,10 @@ extension ImageLoader {
         /// ``State/imageContainer`` is a preview found in the memory cache, the
         /// previous image, or `nil`. The task is `nil` for a load from a
         /// closure.
+        ///
+        /// A load into an object that keeps the running task reports it again
+        /// to the new closure, with what the task has so far (see
+        /// ``ImageLoader/load(_:into:pipeline:render:)-(ImageRequest?,_,_,_)``).
         case started(ImageTask?)
         /// The download progressed.
         case progress(ImageTask.Progress)
@@ -693,8 +697,9 @@ extension ImageLoader {
 
 extension ImageRequest {
     /// Returns `true` if the requests load the same image, whatever their
-    /// priority.
-    func loadsSameImage(as other: ImageRequest) -> Bool {
+    /// priority. `package` for NukeExtensions, which keeps the running task
+    /// the same way.
+    package func loadsSameImage(as other: ImageRequest) -> Bool {
         // A request that is passed again is often a copy of the same one, and
         // that is equal without comparing the processors.
         if isIdentical(to: other) {
@@ -750,9 +755,10 @@ extension ImageLoader {
     /// The load uses the loader attached to the target (see
     /// ``loader(for:)``), so it cancels the previous load into the same
     /// target. A load of the image that is already loading keeps running
-    /// instead (see ``load(_:)-(ImageRequest?)``), and `render` receives the
-    /// rest of its states. The target is held weakly, and passed to `render`
-    /// rather than captured by it, which keeps the load from retaining it.
+    /// instead (see ``load(_:)-(ImageRequest?)``): `render` receives its state
+    /// so far as ``Event/started(_:)``, then the rest of its states. The
+    /// target is held weakly, and passed to `render` rather than captured by
+    /// it, which keeps the load from retaining it.
     ///
     /// ```swift
     /// ImageLoader.load(request, into: cell) { cell, state in
@@ -781,11 +787,23 @@ extension ImageLoader {
         if let pipeline {
             loader.pipeline = pipeline
         }
-        loader.onUpdate = { [weak target] state in
+        let onUpdate: @MainActor (State) -> Void = { [weak target] state in
             if let target {
                 render(target, state)
             }
         }
-        return loader.load(request)
+        loader.onUpdate = onUpdate
+        let runningTask = loader.task
+        let handle = loader.load(request)
+        if let runningTask, handle.task === runningTask {
+            // The load kept the task, which reports nothing until its next
+            // event. `render` is new, and so can be what it draws, and the
+            // owner of the target can have cleared it since: a cell does in
+            // `prepareForReuse`. The delegate isn't told: nothing changed.
+            var state = loader.state
+            state.event = .started(runningTask)
+            onUpdate(state)
+        }
+        return handle
     }
 }

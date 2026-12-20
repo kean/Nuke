@@ -125,7 +125,13 @@ extension TVPosterView: ImageDisplaying {
 /// Loads an image with the given request and displays it in the view.
 ///
 /// Before loading a new image, the view is prepared for reuse by canceling any
-/// outstanding requests and removing a previously displayed image.
+/// outstanding requests and removing a previously displayed image. A request
+/// for the image the view is still loading – the same URL (or `imageID`),
+/// processors, options, scale, and thumbnail, whatever its priority – keeps the
+/// task running instead, because starting it over would discard what it has
+/// downloaded. The task gets the new priority, and reports to the closures of
+/// the new call. The closures of the previous call are no longer called, the
+/// same as when its task is cancelled.
 ///
 /// If the image is stored in the memory cache, it is displayed immediately with
 /// no animations. If not, the image is loaded using an image pipeline. When the
@@ -185,7 +191,13 @@ extension TVPosterView: ImageDisplaying {
 /// Loads an image with the given request and displays it in the view.
 ///
 /// Before loading a new image, the view is prepared for reuse by canceling any
-/// outstanding requests and removing a previously displayed image.
+/// outstanding requests and removing a previously displayed image. A request
+/// for the image the view is still loading – the same URL (or `imageID`),
+/// processors, options, scale, and thumbnail, whatever its priority – keeps the
+/// task running instead, because starting it over would discard what it has
+/// downloaded. The task gets the new priority, and reports to the closures of
+/// the new call. The closures of the previous call are no longer called, the
+/// same as when its task is cancelled.
 ///
 /// If the image is stored in the memory cache, it is displayed immediately with
 /// no animations. If not, the image is loaded using an image pipeline. When the
@@ -242,6 +254,12 @@ private final class ImageViewController {
     private var task: ImageTask?
     private var options: ImageLoadingOptions
 
+    // The pipeline that runs the task, and the closures it reports to: those
+    // of the last call, which can keep the task of an earlier one.
+    private weak var taskPipeline: ImagePipeline?
+    private var progress: (@MainActor @Sendable (_ response: ImageResponse?, _ completed: Int64, _ total: Int64) -> Void)?
+    private var completion: (@MainActor @Sendable (_ result: Result<ImageResponse, ImagePipeline.Error>) -> Void)?
+
 #if os(iOS) || os(tvOS) || os(visionOS)
     // Image view used for cross-fade transition between images with different
     // content modes.
@@ -281,7 +299,13 @@ private final class ImageViewController {
         progress: (@MainActor @Sendable (_ response: ImageResponse?, _ completed: Int64, _ total: Int64) -> Void)? = nil,
         completion: (@MainActor @Sendable (_ result: Result<ImageResponse, ImagePipeline.Error>) -> Void)? = nil
     ) -> ImageTask? {
-        cancelOutstandingTask()
+        // A view configured again for the image it's still loading, such as a
+        // cell after `reloadData`, keeps the task. Cancelling it would start
+        // the download over.
+        let runningTask = continueTask(loading: request, options: options)
+        if runningTask == nil {
+            cancelOutstandingTask()
+        }
 
         guard let imageView else {
             return nil
@@ -330,21 +354,51 @@ private final class ImageViewController {
             imageView.nuke_display(nil) // Remove previously displayed images (if any)
         }
 
-        task = pipeline.loadImage(with: request, progress: { [weak self] response, completedCount, totalCount in
-            if let response, options.isProgressiveRenderingEnabled {
-                self?.handle(partialImage: response)
-            }
-            progress?(response, completedCount, totalCount)
+        self.progress = progress
+        self.completion = completion
+        return runningTask ?? startTask(with: request, pipeline: pipeline)
+    }
+
+    /// Returns the running task if it loads the same image as the request, and
+    /// gives it the priority of the request.
+    private func continueTask(loading request: ImageRequest?, options: ImageLoadingOptions) -> ImageTask? {
+        // A cell reused while it loads has a task for another image. The ID
+        // tells it apart without the copy that applying the processors makes.
+        guard var request, let task, !task.isCancelled, request.imageID == task.request.imageID else {
+            return nil
+        }
+        let pipeline = options.pipeline ?? ImagePipeline.shared
+        guard pipeline === taskPipeline else {
+            return nil
+        }
+        if !options.processors.isEmpty && request.processors.isEmpty {
+            request.processors = options.processors
+        }
+        // The final image in the memory cache is displayed before `loadImage`
+        // returns, the same as for a request that has no task.
+        guard request.loadsSameImage(as: task.request), pipeline.cache[request]?.isPreview != false else {
+            return nil
+        }
+        task.priority = request.priority
+        return task
+    }
+
+    private func startTask(with request: ImageRequest, pipeline: ImagePipeline) -> ImageTask {
+        let task = pipeline.loadImage(with: request, progress: { [weak self] response, completedCount, totalCount in
+            self?.handle(progress: response, completed: completedCount, total: totalCount)
         }, completion: { [weak self] result in
-            self?.handle(result: result, isFromMemory: false)
-            completion?(result)
+            self?.handle(completion: result)
         })
+        self.task = task
+        taskPipeline = pipeline
         return task
     }
 
     func cancelOutstandingTask() {
         task?.cancel() // The pipeline guarantees no callbacks will be delivered after cancellation
         task = nil
+        progress = nil
+        completion = nil
     }
 
     // MARK: - Handling Responses
@@ -361,8 +415,19 @@ private final class ImageViewController {
         self.task = nil
     }
 
-    private func handle(partialImage response: ImageResponse) {
-        display(response.container, false, .success)
+    private func handle(progress response: ImageResponse?, completed: Int64, total: Int64) {
+        if let response, options.isProgressiveRenderingEnabled {
+            display(response.container, false, .success)
+        }
+        progress?(response, completed, total)
+    }
+
+    private func handle(completion result: Result<ImageResponse, ImagePipeline.Error>) {
+        let completion = self.completion
+        progress = nil
+        self.completion = nil
+        handle(result: result, isFromMemory: false)
+        completion?(result)
     }
 
 #if os(iOS) || os(tvOS) || os(macOS) || os(visionOS)

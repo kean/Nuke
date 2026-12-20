@@ -200,8 +200,89 @@ struct ImageViewExtensionsTests {
         // When starting loading a new image
         // Expect previous task to get cancelled
         let cancelExpectation = TestExpectation(notification: ImagePipelineObserver.didCancelTask, object: observer)
-        NukeExtensions.loadImage(with: Test.url, options: options, into: imageView)
+        NukeExtensions.loadImage(with: URL(string: "https://example.com/other.jpeg")!, options: options, into: imageView)
         await cancelExpectation.wait()
+    }
+
+    /// A cell configured again for the image it's still loading, such as
+    /// after `reloadData`, keeps the download, and the task reports to the
+    /// closures of the last call.
+    @Test func loadingTheSameImageAgainKeepsTheRunningTask() async throws {
+        // Given
+        dataLoader.isSuspended = true
+        var firstCalls: [String] = []
+        let task = NukeExtensions.loadImage(
+            with: Test.request,
+            options: options,
+            into: imageView,
+            progress: { _, _, _ in firstCalls.append("progress") },
+            completion: { _ in firstCalls.append("completion") }
+        )
+        let first = try #require(task)
+        await waitUntil { dataLoader.createdTaskCount == 1 }
+
+        // When
+        var secondCalls: [String] = []
+        let completed = TestExpectation()
+        let second = NukeExtensions.loadImage(
+            with: ImageRequest(url: Test.url, priority: .high),
+            options: options,
+            into: imageView,
+            progress: { _, _, _ in secondCalls.append("progress") },
+            completion: { result in
+                secondCalls.append(result.isSuccess ? "completion" : "failure")
+                completed.fulfill()
+            }
+        )
+
+        // Then
+        #expect(second === first)
+        #expect(!first.isCancelled)
+        #expect(first.priority == .high)
+
+        // When
+        dataLoader.isSuspended = false
+        await completed.wait()
+
+        // Then
+        #expect(dataLoader.createdTaskCount == 1)
+        #expect(firstCalls.isEmpty)
+        #expect(secondCalls.last == "completion")
+        #expect(secondCalls.filter { $0 == "completion" }.count == 1)
+        #expect(secondCalls.contains("progress"))
+        #expect(imageView.image != nil)
+    }
+
+    @Test func loadingTheSameImageFromAnotherPipelineRestarts() async throws {
+        // Given
+        dataLoader.isSuspended = true
+        let task = NukeExtensions.loadImage(with: Test.request, options: options, into: imageView)
+        let first = try #require(task)
+
+        // When
+        var options = options
+        options.pipeline = ImagePipeline { $0.dataLoader = MockDataLoader() }
+        let second = NukeExtensions.loadImage(with: Test.request, options: options, into: imageView)
+
+        // Then
+        #expect(second !== first)
+        #expect(first.isCancelled)
+    }
+
+    @Test func loadingTheSameImageWithOtherProcessorsRestarts() async throws {
+        // Given
+        dataLoader.isSuspended = true
+        let task = NukeExtensions.loadImage(with: Test.request, options: options, into: imageView)
+        let first = try #require(task)
+
+        // When
+        var options = options
+        options.processors = [MockImageProcessor(id: "1")]
+        let second = NukeExtensions.loadImage(with: Test.request, options: options, into: imageView)
+
+        // Then
+        #expect(second !== first)
+        #expect(first.isCancelled)
     }
 
     @Test func requestCancelledWhenTargetGetsDeallocated() async {

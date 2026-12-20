@@ -171,6 +171,8 @@ public struct LazyImage<Content: View>: View {
     // MARK: Body
 
     public var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - `_ =` isn't a view
+        let _ = adoptCallbacks()
         let update = Update(view: self)
         ZStack {
             let state: LazyImageState = update.memoryCacheHit.map(MemoryCacheHit.init) ?? viewModel
@@ -288,11 +290,15 @@ public struct LazyImage<Content: View>: View {
         // Read again: `.shared` can be assigned between the body and here. The
         // image the body drew only stands if it came from the same pipeline.
         let pipeline = resolvedPipeline
-        let memoryCacheHit = pipeline === update.pipeline ? update.memoryCacheHit : nil
+        var memoryCacheHit = pipeline === update.pipeline ? update.memoryCacheHit : nil
+        let isAlreadyLoaded = isLoaded(update.context, pipeline: pipeline)
         // Unless the disappear behavior is `.cancel`, the request keeps running
         // off screen, and restarting it would discard what it has downloaded.
-        let isStillLoading = viewModel.isLoading && isLoaded(update.context, pipeline: pipeline)
-        configure(pipeline: pipeline)
+        let isStillLoading = viewModel.isLoading && isAlreadyLoaded
+        if memoryCacheHit == nil, isAlreadyLoaded, let request = update.context?.request {
+            memoryCacheHit = loadedImage(for: request, pipeline: pipeline)
+        }
+        viewModel.pipeline = pipeline
         // Undo the priority lowered by the `.lowerPriority` disappear behavior.
         viewModel.priority = update.context?.request.priority
         if !isStillLoading {
@@ -300,9 +306,30 @@ public struct LazyImage<Content: View>: View {
         }
     }
 
+    /// Returns the final image the view model has for the request, as the load
+    /// that follows `onAppear` would find it in the memory cache. The view
+    /// holds on to it while it's off screen, so it has it when the cache
+    /// doesn't: a bounded one in a long list, one trimmed in the background
+    /// or by a memory warning, or none. Loading it again would draw the
+    /// placeholder over it, and read it from disk or download it.
+    ///
+    /// The memory cache still goes first, as it does for the load, and a
+    /// request that doesn't read it loads again.
+    private func loadedImage(for request: ImageRequest, pipeline: ImagePipeline) -> ImageResponse? {
+        guard case .success(let response)? = viewModel.result, !response.container.isPreview,
+              !request.options.contains(.disableMemoryCacheReads) else {
+            return nil
+        }
+        var container = response.container
+        if let cached = pipeline.cache[request], !cached.isPreview {
+            container = cached
+        }
+        return ImageResponse(container: container, request: request, cacheType: .memory)
+    }
+
     private func onChange(_ update: Update) {
         let isAlreadyLoaded = isLoaded(update.context, pipeline: update.pipeline)
-        configure(pipeline: update.pipeline)
+        viewModel.pipeline = update.pipeline
         // Before the load, which would otherwise start with the priority of
         // the previous request. If it's only the priority that changed, this
         // is all there is to do.
@@ -312,11 +339,19 @@ public struct LazyImage<Content: View>: View {
         }
     }
 
-    private func configure(pipeline: ImagePipeline) {
-        viewModel.transaction = transaction
-        viewModel.pipeline = pipeline
+    /// Gives the view model the callbacks and the transaction of this update.
+    /// A parent that rebuilds the view with new ones for the same request
+    /// changes nothing `onChange` compares, and the load that is running, or
+    /// the one `onAppear` starts, reports to them.
+    ///
+    /// Called from `body`, which runs for every cell on every render, and it
+    /// costs what three assignments do: they are plain stored properties,
+    /// which publish nothing, and the closures are already allocated.
+    private func adoptCallbacks() {
+        let viewModel = self.viewModel
         viewModel.onStart = onStart
         viewModel.onCompletion = onCompletion
+        viewModel.transaction = transaction
     }
 
     /// Returns `true` if the view model has loaded, or is loading, the given

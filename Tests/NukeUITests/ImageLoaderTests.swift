@@ -1099,13 +1099,15 @@ struct ImageLoaderTests {
         #expect(ImageLoader.loader(for: target).pipeline === pipeline)
     }
 
-    @Test func loadIntoObjectOfTheSameImageRendersTheRestOfItsStates() async throws {
+    @Test func loadIntoObjectOfTheSameImageRendersItsStateSoFarAndTheRest() async throws {
         // Given
         dataLoader.isSuspended = true
         let target = Target()
         let first = ImageLoader.load(Test.request, into: target, pipeline: pipeline) { target, state in
             target.events.append("first: \(state.event.tag)")
         }
+        let delegate = StateRecorder()
+        ImageLoader.loader(for: target).delegate = delegate
 
         // When
         let second = ImageLoader.load(Test.request, into: target) { target, state in
@@ -1114,9 +1116,11 @@ struct ImageLoaderTests {
         dataLoader.isSuspended = false
         _ = try await second.response
 
-        // Then
+        // Then the new closure renders the load so far, and the rest of it.
+        // The delegate only gets the rest: nothing changed for it.
         #expect(second.task === first.task)
-        #expect(target.events.filter { !$0.hasSuffix("progress") } == ["first: started", "second: finished(success)"])
+        #expect(target.events.filter { !$0.hasSuffix("progress") } == ["first: started", "second: started", "second: finished(success)"])
+        #expect(delegate.events.filter { $0 != "progress" } == ["finished(success)"])
     }
 
     @Test func loadIntoObjectDoesNotRetainIt() throws {
