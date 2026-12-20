@@ -182,7 +182,11 @@ extension PlatformImage {
 
 extension CGContext {
     static func make(_ image: CGImage, size: CGSize, alphaInfo: CGImageAlphaInfo? = nil) -> CGContext? {
-        if let ctx = CGContext.make(image, size: size, alphaInfo: alphaInfo, colorSpace: image.colorSpace ?? CGColorSpaceCreateDeviceRGB()) {
+        // Core Graphics logs every context it refuses, so a color space it
+        // can't draw into isn't tried first: a palette PNG or a CMYK JPEG
+        // would log an error each time it's decompressed or processed.
+        if let colorSpace = image.colorSpace, colorSpace.isBitmapContextDestination,
+           let ctx = CGContext.make(image, size: size, alphaInfo: alphaInfo, colorSpace: colorSpace) {
             return ctx
         }
         // In case the combination of parameters (color space, bits per component, etc)
@@ -544,9 +548,10 @@ extension ImageProcessingExtensions {
         }
         let alphaInfo: CGImageAlphaInfo = cgImage.isOpaque ? .noneSkipLast : .premultipliedLast
         // The color has to survive the context, so a monochrome image doesn't
-        // get a context of its own color space.
+        // get a context of its own color space, and neither does one that
+        // Core Graphics can't draw into at 8 bits per component.
         var colorSpace = cgImage.colorSpace
-        if colorSpace?.model != .rgb {
+        if colorSpace?.model != .rgb || colorSpace?.isBitmapContextDestination != true {
             colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
         }
         let context = colorSpace.flatMap { CGContext.make(cgImage, size: cgImage.size, alphaInfo: alphaInfo, colorSpace: $0) }
