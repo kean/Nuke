@@ -7,16 +7,17 @@ import Foundation
 /// Uniquely identifies a cache processed image.
 final class MemoryCacheKey: Hashable, Sendable {
     // Using a reference type turned out to be significantly faster
-    private let customKey: String?
-    private let imageID: String?
-    private let scale: CGFloat
-    private let thumbnail: ImageRequest.ThumbnailOptions?
-    private let processors: [ImageProcessorID]
     private let _hashValue: Int
+    /// The custom key, or the image ID of the request.
+    private let key: String?
+    private let processors: [ImageProcessorID]
+    private let scale: Float
+    private let thumbnail: ImageRequest.ThumbnailOptions?
+    private let isCustomKey: Bool
 
     init(customKey: String) {
-        self.customKey = customKey
-        self.imageID = nil
+        self.key = customKey
+        self.isCustomKey = true
         self.scale = 1
         self.thumbnail = nil
         self.processors = []
@@ -27,14 +28,14 @@ final class MemoryCacheKey: Hashable, Sendable {
     }
 
     init(_ request: ImageRequest) {
-        self.customKey = nil
-        self.imageID = request.imageID
-        self.scale = request.scale
+        self.key = request.imageID
+        self.isCustomKey = false
+        self.scale = Float(request.scale)
         self.thumbnail = request.thumbnail
         self.processors = request.processorsIdentity
 
         var hasher = Hasher()
-        hasher.combine(imageID)
+        hasher.combine(key)
         hasher.combine(scale)
         hasher.combine(thumbnail)
         hasher.combine(processors.count)
@@ -46,7 +47,7 @@ final class MemoryCacheKey: Hashable, Sendable {
     }
 
     static func == (lhs: MemoryCacheKey, rhs: MemoryCacheKey) -> Bool {
-        lhs === rhs || (lhs._hashValue == rhs._hashValue && lhs.customKey == rhs.customKey && lhs.imageID == rhs.imageID && lhs.scale == rhs.scale && lhs.thumbnail == rhs.thumbnail && lhs.processors == rhs.processors)
+        lhs === rhs || (lhs._hashValue == rhs._hashValue && lhs.isCustomKey == rhs.isCustomKey && lhs.key == rhs.key && lhs.scale == rhs.scale && lhs.thumbnail == rhs.thumbnail && lhs.processors == rhs.processors)
     }
 }
 
@@ -88,12 +89,12 @@ struct TaskFetchOriginalImageKey: Hashable {
     // the image IDs.
     private let _hashValue: Int
     private let dataLoadKey: TaskFetchOriginalDataKey
-    private let scale: CGFloat
     private let thumbnail: ImageRequest.ThumbnailOptions?
+    private let scale: Float
 
     init(_ request: ImageRequest) {
         self.dataLoadKey = TaskFetchOriginalDataKey(request)
-        self.scale = request.scale
+        self.scale = Float(request.scale)
         self.thumbnail = request.thumbnail
 
         var hasher = Hasher()
