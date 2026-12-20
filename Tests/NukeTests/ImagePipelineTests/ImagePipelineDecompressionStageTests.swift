@@ -234,11 +234,15 @@ struct ImagePipelineDecompressionStageTests {
         #expect(response.container.userInfo[.isDecompressedKey] as? Bool == true)
     }
 
-#if !os(macOS)
-    @Test func defaultDecoderDoesNotOfferPreviewsForDecompression() async throws {
+    /// Image I/O doesn't keep the bitmap of an image it decoded from partial
+    /// data, so a preview that isn't decompressed is decoded again each time
+    /// it's drawn, on the main thread when a view displays it.
+    @Test func defaultDecoderOffersPreviewsForDecompression() async throws {
         // GIVEN the default decoder
         let dataLoader = MockProgressiveDataLoader()
-        let pipeline = dataLoader.makePipeline(delegate: delegate)
+        let pipeline = dataLoader.makePipeline(delegate: delegate) {
+            $0.isDecompressionEnabled = true
+        }
 
         // WHEN
         let previews = LockedArray<ImageResponse>()
@@ -250,12 +254,81 @@ struct ImagePipelineDecompressionStageTests {
         }
         let response = try await task.response
 
-        // THEN only the final image is decompressed
+        // THEN the previews are delivered decompressed, like the final image
         #expect(previews.count == 2)
-        #expect(delegate.consultedResponses.map(\.isPreview) == [false])
-        #expect(delegate.decompressedResponses.count == 1)
+        #expect(previews.values.allSatisfy { $0.container.userInfo[.isDecompressedKey] as? Bool == true })
+        #expect(delegate.consultedResponses.map(\.isPreview) == [true, true, false])
+        #expect(delegate.decompressedResponses.count == 3)
         #expect(response.container.userInfo[.isDecompressedKey] as? Bool == true)
     }
+
+    /// The final image cancels the decompression of a preview, but one that
+    /// already runs can't be stopped. If it finished after the final image,
+    /// it replaced the final image in the memory cache.
+    @Test func previewDecompressedAfterTheFinalImageIsDropped() async throws {
+        // GIVEN a preview that is still being decompressed when the final
+        // image is decompressed and delivered
+        let dataLoader = MockProgressiveDataLoader()
+        let delegate = PreviewHoldingDelegate()
+        defer { delegate.releasePreview() }
+        let imageCache = MockImageCache()
+        let pipeline = dataLoader.makePipeline(delegate: delegate) {
+            $0.imageCache = imageCache
+            $0.isDecompressionEnabled = true
+            $0.makeImageDecoder = { DecompressionFlaggingDecoder(context: $0, isFlaggingPreviews: true) }
+        }
+        let task = pipeline.imageTask(with: Test.request)
+        await delegate.isHoldingPreview.wait()
+        dataLoader.resumeServingChunks(2)
+        let response = try await task.response
+        #expect(imageCache[Test.request]?.isPreview == false)
+
+        // WHEN the preview's decompression finishes
+        delegate.releasePreview()
+        await pipeline.configuration.imageDecompressingQueue.waitUntilAllOperationsAreFinished()
+
+        // THEN the final image stays in the memory cache
+        #expect(!response.isPreview)
+        #expect(delegate.decompressedResponses.map(\.isPreview) == [true, false])
+        #expect(imageCache[Test.request]?.isPreview == false)
+    }
+
+    /// The preview that the final image superseded doesn't take the final
+    /// image's operation with it when it finishes, so cancelling the task
+    /// still cancels the decompression of the final image.
+    @Test @ImagePipelineActor func cancellingTheTaskCancelsTheFinalDecompressionAfterASupersededPreview() async throws {
+        // GIVEN the final image's decompression waiting behind a preview's
+        let dataLoader = MockProgressiveDataLoader()
+        let delegate = PreviewHoldingDelegate()
+        defer { delegate.releasePreview() }
+        let pipeline = dataLoader.makePipeline(delegate: delegate) {
+            $0.isDecompressionEnabled = true
+            $0.makeImageDecoder = { DecompressionFlaggingDecoder(context: $0, isFlaggingPreviews: true) }
+            $0.imageDecompressingQueue = TaskQueue(maxConcurrentTaskCount: 1)
+        }
+        let queue = pipeline.configuration.imageDecompressingQueue
+        let expectation = TestExpectation(queue: queue, count: 2)
+        let task = pipeline.imageTask(with: Test.request)
+        await delegate.isHoldingPreview.wait()
+        dataLoader.resumeServingChunks(2)
+        await expectation.wait()
+        let final = try #require(expectation.operations.last)
+
+        // WHEN the preview finishes, and the task is cancelled before the
+        // final image's decompression starts
+        queue.isSuspended = true
+        delegate.releasePreview()
+        await waitUntil { queue.runningCount == 0 }
+        task.cancel()
+
+        // THEN
+        await waitUntil(timeout: .seconds(2)) { final.isCancelled }
+        queue.isSuspended = false
+        await queue.waitUntilAllOperationsAreFinished()
+        #expect(delegate.decompressedResponses.map(\.isPreview) == [true])
+    }
+
+#if !os(macOS)
 
     /// ImageIO creates the thumbnails already decoded, so the default decoder
     /// doesn't offer them for decompression either.
@@ -309,6 +382,37 @@ private final class DecompressionRecordingDelegate: ImagePipeline.Delegate, @unc
         var response = response
         response.container.image = ImageDecompression.decompress(image: response.image)
         response.container.userInfo[.isDecompressedKey] = true
+        return response
+    }
+}
+
+/// Holds the decompression of the first preview until `releasePreview()` is
+/// called, and decompresses the other images right away.
+private final class PreviewHoldingDelegate: ImagePipeline.Delegate, @unchecked Sendable {
+    let isHoldingPreview = AsyncGate()
+    private let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var isPreviewHeld = false
+    private var _decompressedResponses: [ImageResponse] = []
+
+    var decompressedResponses: [ImageResponse] { lock.withLock { _decompressedResponses } }
+
+    func releasePreview() {
+        release.signal()
+    }
+
+    func decompress(response: ImageResponse, request: ImageRequest, pipeline: ImagePipeline) -> ImageResponse {
+        let isHeld = lock.withLock {
+            _decompressedResponses.append(response)
+            defer { isPreviewHeld = isPreviewHeld || response.isPreview }
+            return response.isPreview && !isPreviewHeld
+        }
+        if isHeld {
+            isHoldingPreview.open()
+            release.wait()
+        }
+        var response = response
+        response.container.image = ImageDecompression.decompress(image: response.image)
         return response
     }
 }

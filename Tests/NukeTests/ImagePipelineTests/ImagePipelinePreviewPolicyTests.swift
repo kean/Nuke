@@ -45,6 +45,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.imageCache = nil
         }
@@ -72,6 +73,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.imageCache = nil
         }
@@ -130,6 +132,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -160,6 +163,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -188,6 +192,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -218,6 +223,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -249,6 +255,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -281,6 +288,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -314,6 +322,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -349,6 +358,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -373,6 +383,7 @@ struct ImagePipelinePreviewPolicyTests {
         let pipeline = ImagePipeline(delegate: delegate) {
             $0.dataLoader = dataLoader
             $0.imageDecodingQueue = dataLoader.decodingQueue
+            $0.imageDecompressingQueue = dataLoader.decompressingQueue
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
             $0.imageCache = nil
@@ -392,15 +403,18 @@ struct ImagePipelinePreviewPolicyTests {
 
 /// Serves data in chunks automatically without requiring manual resume calls.
 ///
-/// A chunk is served once the pipeline has taken the previous one and decoded
-/// it. The pipeline skips a chunk that arrives while it is decoding another, so
-/// serving them on a timer made the number of policy evaluations depend on how
-/// fast the machine decodes. The pipeline has to use `decodingQueue`.
+/// A chunk is served once the pipeline has taken the previous one, decoded
+/// it, and decompressed the preview. The pipeline skips a chunk that arrives
+/// while it is decoding another, so serving them on a timer made the number of
+/// policy evaluations depend on how fast the machine decodes, and the final
+/// image supersedes a preview that is still being decompressed. The pipeline
+/// has to use `decodingQueue` and `decompressingQueue`.
 private final class MockAutoDataLoader: DataLoading, @unchecked Sendable {
     let data: Data
     let chunkCount: Int
     let urlResponse: HTTPURLResponse
     let decodingQueue = TaskQueue(maxConcurrentTaskCount: 1)
+    let decompressingQueue = TaskQueue(maxConcurrentTaskCount: 1)
 
     init(data: Data, chunkCount: Int = 3) {
         self.data = data
@@ -418,14 +432,18 @@ private final class MockAutoDataLoader: DataLoading, @unchecked Sendable {
                   completion: @escaping @Sendable (Error?) -> Void) -> any Cancellable {
         let chunks = Array(_createChunks(for: data, size: data.count / chunkCount))
         let response = urlResponse
-        let queue = decodingQueue
+        let decodingQueue = decodingQueue
+        let decompressingQueue = decompressingQueue
         let task = Task {
             for chunk in chunks {
                 didReceiveData(chunk, response)
                 // The chunk reaches the task on the pipeline actor, which
                 // queues its decode, and the queue is empty once it is done.
+                // The decode queues the decompression of the preview before
+                // it leaves its queue.
                 await drainPipeline()
-                await queue.waitUntilAllOperationsAreFinished()
+                await decodingQueue.waitUntilAllOperationsAreFinished()
+                await decompressingQueue.waitUntilAllOperationsAreFinished()
             }
             completion(nil)
         }
