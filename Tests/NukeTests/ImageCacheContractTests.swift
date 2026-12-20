@@ -6,6 +6,9 @@ import Testing
 import Foundation
 import os
 @testable import Nuke
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Helpers
 
@@ -100,6 +103,32 @@ struct ImageCacheCostAccountingTests {
         #expect(cost == cgImage.bytesPerRow * cgImage.height)
         #expect(cost >= 30 * 20 * 4)
     }
+
+#if os(macOS)
+    @Test func costOfAnImageDecodedByAppKitIsItsBitmapSize() throws {
+        // Given an image with a single `NSBitmapImageRep`
+        let image = try #require(NSImage(data: Test.data(name: "fixture", extension: "jpeg")))
+        try #require(image.representations.count == 1)
+        let cgImage = try #require(image.cgImage)
+
+        // Then
+        #expect(cache.cost(for: ImageContainer(image: image)) == cgImage.bytesPerRow * cgImage.height)
+    }
+
+    @Test func costOfAnImageWithSeveralRepresentationsIsTheOneAppKitWouldDraw() throws {
+        // Given an image with a 1x and a 2x bitmap
+        let image = NSImage(size: NSSize(width: 15, height: 10))
+        for scale in [1, 2] {
+            let rep = NSBitmapImageRep(cgImage: try #require(Test.rgbImage(width: 15 * scale, height: 10 * scale).cgImage))
+            rep.size = NSSize(width: 15, height: 10)
+            image.addRepresentation(rep)
+        }
+        let cgImage = try #require(image.cgImage)
+
+        // Then it's charged for the bitmap `NSImage.cgImage` picks
+        #expect(cache.cost(for: ImageContainer(image: image)) == cgImage.bytesPerRow * cgImage.height)
+    }
+#endif
 
     /// `AnimatedImageSource/data` is the buffer `ImageContainer/data` holds,
     /// so an animation must not be charged for it a second time.
