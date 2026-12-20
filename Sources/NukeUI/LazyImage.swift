@@ -290,16 +290,41 @@ public struct LazyImage<Content: View>: View {
         // Read again: `.shared` can be assigned between the body and here. The
         // image the body drew only stands if it came from the same pipeline.
         let pipeline = resolvedPipeline
-        let memoryCacheHit = pipeline === update.pipeline ? update.memoryCacheHit : nil
+        var memoryCacheHit = pipeline === update.pipeline ? update.memoryCacheHit : nil
+        let isAlreadyLoaded = isLoaded(update.context, pipeline: pipeline)
         // Unless the disappear behavior is `.cancel`, the request keeps running
         // off screen, and restarting it would discard what it has downloaded.
-        let isStillLoading = viewModel.isLoading && isLoaded(update.context, pipeline: pipeline)
+        let isStillLoading = viewModel.isLoading && isAlreadyLoaded
+        if memoryCacheHit == nil, isAlreadyLoaded, let request = update.context?.request {
+            memoryCacheHit = loadedImage(for: request, pipeline: pipeline)
+        }
         viewModel.pipeline = pipeline
         // Undo the priority lowered by the `.lowerPriority` disappear behavior.
         viewModel.priority = update.context?.request.priority
         if !isStillLoading {
             viewModel.load(update.context?.request, memoryCacheHit: memoryCacheHit)
         }
+    }
+
+    /// Returns the final image the view model has for the request, as the load
+    /// that follows `onAppear` would find it in the memory cache. The view
+    /// holds on to it while it's off screen, so it has it when the cache
+    /// doesn't: a bounded one in a long list, one trimmed in the background
+    /// or by a memory warning, or none. Loading it again would draw the
+    /// placeholder over it, and read it from disk or download it.
+    ///
+    /// The memory cache still goes first, as it does for the load, and a
+    /// request that doesn't read it loads again.
+    private func loadedImage(for request: ImageRequest, pipeline: ImagePipeline) -> ImageResponse? {
+        guard case .success(let response)? = viewModel.result, !response.container.isPreview,
+              !request.options.contains(.disableMemoryCacheReads) else {
+            return nil
+        }
+        var container = response.container
+        if let cached = pipeline.cache[request], !cached.isPreview {
+            container = cached
+        }
+        return ImageResponse(container: container, request: request, cacheType: .memory)
     }
 
     private func onChange(_ update: Update) {

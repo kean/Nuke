@@ -578,6 +578,7 @@ struct LazyImageTests {
     /// cache would keep it after the view and the cache have let go of it.
     @Test func memoryCacheHitIsReleasedOnceTheViewLetsGoOfIt() async throws {
         let second = ImageRequest(url: URL(string: "http://test.com/second.jpeg")!)
+        let third = ImageRequest(url: URL(string: "http://test.com/third.jpeg")!)
         pipeline.cache[Test.request] = Test.container
         weak var image: PlatformImage?
         do {
@@ -597,12 +598,11 @@ struct LazyImageTests {
         await host.render()
         #expect(image != nil)
 
-        // The cache lets go of the image, and the view reloads it when it's
-        // back on screen, which drops it from the view model.
+        // The cache lets go of the image, and the view moves on to a request
+        // that it has to load, which drops it from the view model.
         pipeline.cache[second] = nil
         dataLoader.isSuspended = true
-        await host.hideContent()
-        await host.showContent(until: { dataLoader.createdTaskCount == 1 })
+        await host.update(third, until: { dataLoader.createdTaskCount == 1 })
         await host.render()
 
         #expect(image == nil)

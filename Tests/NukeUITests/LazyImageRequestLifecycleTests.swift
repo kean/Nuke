@@ -356,6 +356,40 @@ struct LazyImageRequestLifecycleTests {
         #expect(!hasImage.value[evaluationsBeforeReappearing...].contains(false))
     }
 
+    /// The view holds on to its image while it's off screen, so it still has
+    /// it when the caches don't: a bounded memory cache in a long list, or a
+    /// memory warning.
+    @Test func loadedImageSurvivesReappearingAfterTheCachesLostIt() async throws {
+        let hasImage = Ref<[Bool]>([])
+        let results = Ref<[Result<ImageResponse, ImagePipeline.Error>]>([])
+        let first = TestExpectation()
+        let host = ViewHost(Test.url) { url in
+            LazyImage(url: url) { state in
+                let _ = hasImage.value.append(state.image != nil)
+                SwiftUI.Color.clear
+            }
+            .pipeline(pipeline)
+            .onCompletion {
+                results.value.append($0)
+                first.fulfill()
+            }
+        }
+        await first.wait()
+        await host.render(until: { hasImage.value.last == true })
+
+        await host.hideContent()
+        pipeline.cache.removeAll()
+        dataLoader.isSuspended = true
+        let evaluationsBeforeReappearing = hasImage.value.count
+        await host.showContent(until: { results.value.count == 2 })
+        await host.render()
+
+        #expect(results.value.count == 2)
+        #expect(try #require(results.value.last).value?.cacheType == .memory)
+        #expect(dataLoader.createdTaskCount == 1)
+        #expect(!hasImage.value[evaluationsBeforeReappearing...].contains(false))
+    }
+
     @Test func requestCancelledOnDisappearIsRestartedAndCompletesOnReappear() async throws {
         dataLoader.isSuspended = true
 
