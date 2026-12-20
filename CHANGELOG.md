@@ -29,6 +29,10 @@
 - Fix a request with `allowsConstrainedNetworkAccess` or `allowsExpensiveNetworkAccess` set to `false` sharing a download with one without it – https://github.com/kean/Nuke/pull/1139
 - Fix `ImageProcessors/Tint` and the processors that draw a border sharing cache keys between a color outside sRGB, such as a P3 red, and the sRGB color it's clamped to – https://github.com/kean/Nuke/pull/1138
 - Fix `ImageProcessors/Resize/init(width:unit:upscale:)` and `init(height:unit:upscale:)` sharing disk cache keys with a `Resize` to a size with `9999` in the other dimension, and with the images capped at that size before 13.2.3 – https://github.com/kean/Nuke/pull/1138
+- Fix `print(pipeline.diagnostics)` stalling for two seconds when called on the pipeline actor, such as from a delegate method – https://github.com/kean/Nuke/pull/1147
+- Fix a crash printing a decoded `ImageTask/Metrics` whose duration is shorter than its stages – https://github.com/kean/Nuke/pull/1147
+- Fix `ImagePipeline/Diagnostics-swift.struct/isEnabled` set to `false` still recording the work of the tasks it leaves out, and the delegate's `cacheKey(for:pipeline:)` and `imageCache(for:pipeline:)` called twice per memory lookup with diagnostics on – https://github.com/kean/Nuke/pull/1147
+- Fix the log lines of `ImagePipeline/Configuration-swift.struct/isDiagnosticsLoggingEnabled` being made on the pipeline actor – https://github.com/kean/Nuke/pull/1147
 
 ## Nuke 14.0.1
 
