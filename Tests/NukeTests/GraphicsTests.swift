@@ -535,7 +535,7 @@ struct GraphicsTests {
     /// can't draw into at 8 bits per component aren't tried first: each
     /// image in one of them would log an error every time it's decompressed
     /// or processed.
-    @Test(arguments: GraphicsSourceFormat.allCases)
+    @Test(.enabled(if: isOwnLogReadable), arguments: GraphicsSourceFormat.allCases)
     func drawingImagesInOtherPixelFormatsLogsNothing(format: GraphicsSourceFormat) throws {
         // Given
         let input = try #require(format.makeImage(width: 40, height: 30))
@@ -550,7 +550,7 @@ struct GraphicsTests {
     }
 
     /// The processors that pick a color space of their own for the canvas.
-    @Test(arguments: GraphicsSourceFormat.allCases)
+    @Test(.enabled(if: isOwnLogReadable), arguments: GraphicsSourceFormat.allCases)
     func processingImagesInOtherPixelFormatsLogsNothing(format: GraphicsSourceFormat) throws {
         // Given
         let input = try #require(format.makeImage(width: 40, height: 30))
@@ -570,7 +570,8 @@ struct GraphicsTests {
 
     /// The kind of PNG that pngquant, TinyPNG, and most of the web optimizers
     /// produce.
-    @Test func decompressingAPalettePNGLogsNothing() throws {
+    @Test(.enabled(if: isOwnLogReadable))
+    func decompressingAPalettePNGLogsNothing() throws {
         // Given
         let palette = try #require(GraphicsSourceFormat.indexed.makeImage(width: 32, height: 32)?.cgImage)
         let png = try #require(Test.encode([palette], as: "public.png"))
@@ -586,7 +587,8 @@ struct GraphicsTests {
         #expect(messages.isEmpty, "\(messages)")
     }
 
-    @Test func resizingACMYKJPEGLogsNothing() throws {
+    @Test(.enabled(if: isOwnLogReadable))
+    func resizingACMYKJPEGLogsNothing() throws {
         // Given
         let cmyk = try #require(GraphicsSourceFormat.cmyk.makeImage(width: 64, height: 64)?.cgImage)
         let jpeg = try #require(Test.encode([cmyk], as: "public.jpeg"))

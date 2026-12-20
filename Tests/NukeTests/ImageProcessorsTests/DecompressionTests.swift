@@ -181,7 +181,7 @@ struct ImageDecompressionTests {
 
     /// The pipeline decompresses previews too, and `preparingForDisplay()`
     /// gets the ones of a progressive JPEG.
-    @Test(arguments: ["progressive", "baseline"])
+    @Test(.enabled(if: isOwnLogReadable), arguments: ["progressive", "baseline"])
     func jpegPreviewIsPreparedForDisplayWithoutAnError(name: String) throws {
         // GIVEN a preview decoded from half of the data
         let data = Test.data(name: name, extension: "jpeg")
