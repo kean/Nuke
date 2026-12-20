@@ -106,6 +106,11 @@ public final class ImageLoader {
     /// Receives every change of the ``state``, before the ``delegate``.
     var onUpdate: (@MainActor (State) -> Void)?
 
+    /// If `true`, ``onUpdate`` is released when a load ends. It is then the
+    /// `render` closure of `load(_:into:render:)`, which often captures the
+    /// object that owns the target, and the target keeps the loader.
+    var releasesOnUpdateWhenLoadEnds = false
+
     /// The outcome of the current load. It is resolved when the load
     /// finishes, is cancelled, or is replaced by a new load.
     fileprivate var outcome: Outcome?
@@ -447,6 +452,11 @@ public final class ImageLoader {
         // The closure may have started a new load, which the delegate has
         // already been told about.
         guard count == updateCount else { return }
+        // Before the delegate, which can load into the target with a closure
+        // of its own.
+        if releasesOnUpdateWhenLoadEnds && !state.isLoading {
+            onUpdate = nil
+        }
         delegate?.imageLoader(self, didUpdate: state)
     }
 }
@@ -745,7 +755,7 @@ extension ImageLoader {
     }
 
     /// Loads an image with the given request into the target, and calls
-    /// `render` with every change of the state.
+    /// `render` with every change of the state until the load ends.
     ///
     /// The load uses the loader attached to the target (see
     /// ``loader(for:)``), so it cancels the previous load into the same
@@ -761,20 +771,40 @@ extension ImageLoader {
     /// }
     /// ```
     ///
+    /// `render` is released when the load finishes, or is cancelled or
+    /// reset, so it can capture the object that owns the target, such as a
+    /// view controller that loads into its own image view, without keeping
+    /// it alive. The loader reports what happens after that, such as a
+    /// ``reset()`` or a ``reload()``, to its ``delegate`` only: to render a
+    /// retry, load into the target again.
+    ///
     /// - parameters:
     ///   - request: The image request. A `nil` request fails with
     ///   ``ImagePipeline/Error/imageRequestMissing``.
     ///   - target: The object to load the image into. It is held weakly.
     ///   - pipeline: The pipeline to load the image with. `nil` keeps the
     ///   pipeline of the attached loader, ``ImagePipeline/shared`` by default.
-    ///   - render: Called with every change of the state, including the
-    ///   synchronous ones made before this method returns.
+    ///   - render: Called with every change of the state until the load ends,
+    ///   including the synchronous ones made before this method returns.
     /// - returns: A handle to the load, to await its outcome or cancel it.
     @discardableResult
     public static func load<Target: AnyObject>(
         _ request: ImageRequest?,
         into target: Target,
         pipeline: ImagePipeline? = nil,
+        render: @escaping @MainActor (Target, State) -> Void
+    ) -> Handle {
+        load(request, into: target, pipeline: pipeline, keepsRender: false, render: render)
+    }
+
+    /// - parameter keepsRender: If `true`, the loader keeps `render` after the
+    /// load ends, until the next load into the target, so that it also draws
+    /// a ``reset()`` or a ``reload()``.
+    static func load<Target: AnyObject>(
+        _ request: ImageRequest?,
+        into target: Target,
+        pipeline: ImagePipeline?,
+        keepsRender: Bool,
         render: @escaping @MainActor (Target, State) -> Void
     ) -> Handle {
         let loader = Self.loader(for: target)
@@ -786,6 +816,7 @@ extension ImageLoader {
                 render(target, state)
             }
         }
+        loader.releasesOnUpdateWhenLoadEnds = !keepsRender
         return loader.load(request)
     }
 }

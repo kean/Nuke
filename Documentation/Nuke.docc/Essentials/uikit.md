@@ -107,7 +107,7 @@ The response of an image found in the memory cache is available right away. Canc
 
 ## Drawing the State Yourself
 
-To display the image in something other than an image view – or to show a spinner or an error message next to it – pass a closure that draws the `ImageLoader.State`. It's called with every change of the state, including the ones made before `load` returns.
+To display the image in something other than an image view – or to show a spinner or an error message next to it – pass a closure that draws the `ImageLoader.State`. It's called with every change of the state until the load ends, including the ones made before `load` returns. Then the loader lets go of it, so the closure can capture the view controller that owns the view without keeping it alive, and a later `reset()` or `reload()` of the loader reaches only its delegate.
 
 ```swift
 ImageLoader.load(url, into: cell) { cell, state in

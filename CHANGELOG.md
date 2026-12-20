@@ -29,6 +29,8 @@
 - Fix a request with `allowsConstrainedNetworkAccess` or `allowsExpensiveNetworkAccess` set to `false` sharing a download with one without it – https://github.com/kean/Nuke/pull/1139
 - Fix `ImageProcessors/Tint` and the processors that draw a border sharing cache keys between a color outside sRGB, such as a P3 red, and the sRGB color it's clamped to – https://github.com/kean/Nuke/pull/1138
 - Fix `ImageProcessors/Resize/init(width:unit:upscale:)` and `init(height:unit:upscale:)` sharing disk cache keys with a `Resize` to a size with `9999` in the other dimension, and with the images capped at that size before 13.2.3 – https://github.com/kean/Nuke/pull/1138
+- Fix the completion of the closure-based `loadImage` APIs staying retained after the load, which leaked the object that keeps the task when the completion captures it – https://github.com/kean/Nuke/pull/1143
+- Fix `ImageLoader/load(_:into:pipeline:render:)` keeping `render` after the load, which leaked the owner of the target when `render` captures it – https://github.com/kean/Nuke/pull/1143
 
 ## Nuke 14.0.1
 

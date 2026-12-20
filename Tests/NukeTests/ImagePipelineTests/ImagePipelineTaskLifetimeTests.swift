@@ -193,6 +193,107 @@ struct ImagePipelineTaskLifetimeTests {
         await waitUntil { weakTask == nil }
     }
 
+    // MARK: - Callbacks
+
+    /// `self.task = pipeline.loadImage(with: url) { … self … }` is a cycle
+    /// for as long as the task holds on to the completion, so it has to let
+    /// go of it once the task is over, while `self` still holds the task.
+    @Test(arguments: Ending.allCases)
+    func finishedTaskReleasesTheCompletion(_ ending: Ending) async throws {
+        // Given
+        switch ending {
+        case .success: break
+        case .failure: dataLoader.results[Test.url] = .failure(URLError(.unknown) as NSError)
+        case .memoryCacheHit: imageCache[Test.request] = Test.container
+        }
+
+        // When
+        weak var weakOwner: Owner?
+        let task: ImageTask
+        do {
+            let owner = Owner()
+            weakOwner = owner
+            let completed = TestExpectation()
+            task = pipeline.loadImage(with: Test.request) { _ in
+                withExtendedLifetime(owner) {}
+                completed.fulfill()
+            }
+            await completed.wait()
+        }
+
+        // Then the task outlives the load, and the completion doesn't
+        await waitUntil { weakOwner == nil }
+        #expect(task.status.result != nil)
+    }
+
+    @Test func cancelledTaskReleasesTheCompletion() async throws {
+        // Given a task whose download is suspended
+        weak var weakOwner: Owner?
+        let task: ImageTask
+        do {
+            let owner = Owner()
+            weakOwner = owner
+            task = await startSuspended(for: pipeline, count: 1) {
+                pipeline.loadImage(with: Test.request) { _ in
+                    withExtendedLifetime(owner) {}
+                }
+            }
+        }
+
+        // When
+        task.cancel()
+
+        // Then
+        await waitUntil { weakOwner == nil }
+    }
+
+    /// The pipeline sends the terminal event of a task cancelled before it
+    /// started only once it gets to the task, so that is when the closure
+    /// can go.
+    @Test @ImagePipelineActor func taskCancelledBeforeItStartsReleasesTheCompletion() async throws {
+        // Given
+        weak var weakOwner: Owner?
+        let task: ImageTask
+        do {
+            let owner = Owner()
+            weakOwner = owner
+            task = pipeline.loadImage(with: Test.request) { _ in
+                withExtendedLifetime(owner) {}
+            }
+        }
+
+        // When it's cancelled while the test holds the actor, so the pipeline
+        // can't have started it yet
+        task._cancelTask()
+
+        // Then
+        await waitUntil { weakOwner == nil }
+        #expect(task.status.result?.error == .cancelled)
+    }
+
+    /// The callback API that `NukeUI` loads with.
+    @Test func finishedTaskReleasesTheEventHandler() async throws {
+        // When
+        weak var weakOwner: Owner?
+        let task: ImageTask
+        do {
+            let owner = Owner()
+            weakOwner = owner
+            let finished = TestExpectation()
+            task = pipeline.imageTask(with: Test.request) { event, _ in
+                withExtendedLifetime(owner) {}
+                if case .finished = event {
+                    finished.fulfill()
+                }
+            }
+            await finished.wait()
+        }
+
+        // Then
+        await waitUntil { weakOwner == nil }
+        #expect(task.status.result != nil)
+    }
+
     // MARK: - Pipeline Deallocation
 
     /// "The user does not need to hold a strong reference to the pipeline."
@@ -272,7 +373,15 @@ struct ImagePipelineTaskLifetimeTests {
 
     // MARK: - Helpers
 
+    /// How a task ends with its completion called.
+    enum Ending: String, CaseIterable, Sendable {
+        case success, failure, memoryCacheHit
+    }
 }
+
+/// Stands for the object that starts a load and keeps its task, such as a
+/// view controller.
+private final class Owner: Sendable {}
 
 /// Holds the request until it's cancelled, and reports the cancellation the
 /// way `DataLoading` requires: by calling the completion.
