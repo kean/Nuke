@@ -151,10 +151,11 @@ extension ImagePipeline {
         /// unless the process was launched with `NUKE_DIAGNOSTICS_ENABLED`.
         ///
         /// The recording is done on the pipeline actor, alongside the work it
-        /// measures, and costs a few microseconds per task. Read a task's
-        /// record from ``ImageTask/metrics``, and use
+        /// measures, and costs a few microseconds per task, most of them the
+        /// signposts of ``signpostLog``. Read a task's record from
+        /// ``ImageTask/metrics``, and use
         /// ``ImagePipeline/Diagnostics-swift.struct/isEnabled`` to pause the
-        /// recording at runtime.
+        /// recording at runtime, which takes the cost away.
         ///
         /// A record has the full URLs of the request and its redirects, with
         /// the query strings, and the address of the server, but no headers.
@@ -176,8 +177,11 @@ extension ImagePipeline {
         ///
         /// A failure is logged as an error, and the rest as notices. It turns
         /// on the recording that ``isDiagnosticsEnabled`` controls, which is
-        /// what the lines are made from. The lines have no query strings, but
-        /// the signposts of ``signpostLog`` do.
+        /// what the lines are made from. A line takes tens of microseconds to
+        /// make, which is done off the pipeline actor, on a queue of its own,
+        /// so a line can come after what the task's completion handler logs.
+        /// The lines have no query strings, but the signposts of
+        /// ``signpostLog`` do.
         public var isDiagnosticsLoggingEnabled = ImagePipeline.Diagnostics.isLoggingEnabledByEnvironment
 
         /// The log the pipeline sends `os_signpost` intervals to while
