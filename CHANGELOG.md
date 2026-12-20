@@ -35,6 +35,10 @@
 - Fix the log lines of `ImagePipeline/Configuration-swift.struct/isDiagnosticsLoggingEnabled` being made on the pipeline actor – https://github.com/kean/Nuke/pull/1147
 - Fix the pages `ImageDecoders/PDF` draws being decompressed again – https://github.com/kean/Nuke/pull/1152
 - Fix a cancelled task still processing the final image when the processing of a preview finished after the final image arrived – https://github.com/kean/Nuke/pull/1154
+- `ImageCache` keeps 192 bytes per image instead of 256, and its hits, misses, and stores are 4–6% faster – https://github.com/kean/Nuke/pull/1142
+- `Nuke.xcodeproj` builds Release with whole-module optimization, which makes an `ImageCache` hit 3.6× cheaper in Carthage builds and XCFrameworks – https://github.com/kean/Nuke/pull/1155
+- `ImageCache` stores on macOS are 10× cheaper – https://github.com/kean/Nuke/pull/1156
+- `ImageCache` hits take 9% fewer instructions – https://github.com/kean/Nuke/pull/1157
 
 ## Nuke 14.0.1
 
