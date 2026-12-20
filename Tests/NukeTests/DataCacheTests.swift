@@ -1069,8 +1069,10 @@ final class DataCacheTests {
             onSweepCompleted: { expectation.fulfill() }
         )
 
-        // THEN the stale date doesn't hold the sweep back
-        await expectation.wait(timeout: .seconds(5))
+        // THEN the stale date doesn't hold the sweep back. The default timeout:
+        // the sweep is scheduled at `.utility`, which a busy simulator holds
+        // back for longer than 5 seconds.
+        await expectation.wait()
         _ = cache
     }
 
@@ -1098,7 +1100,7 @@ final class DataCacheTests {
         cache.sizeLimit = 1024 * 1024
 
         // THEN the launch sweep runs, trims the cache, and repairs the date
-        await expectation.wait(timeout: .seconds(10))
+        await expectation.wait() // The default timeout, as above
         #expect(cache.totalSize <= 1024 * 1024)
         let date = try #require(lastSweepDate(at: cache.path))
         #expect(Date().timeIntervalSince(date) < 5)
