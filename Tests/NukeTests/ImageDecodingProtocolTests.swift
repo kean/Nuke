@@ -147,6 +147,27 @@ struct ImageDecodingProtocolTests {
         #expect(ImageDecompression.isDecompressionNeeded(for: preview.image) == true)
         #expect(ImageDecompression.isDecompressionNeeded(for: thumbnail.image) == nil)
     }
+
+    @Test func previewsMadeFromThumbnailsAreNotMarkedForDecompression() throws {
+        // Image I/O returns a thumbnail decoded, the embedded one that the
+        // thumbnail policy shows as well as the one the incremental policy
+        // falls back to while it can't read the dimensions yet.
+        let progressive = Test.data(name: "progressive", extension: "jpeg")
+        let tricky = Test.data(name: "tricky_progressive", extension: "jpeg")
+        func preview(of data: Data, policy: ImagePipeline.PreviewPolicy) throws -> ImageResponse {
+            let context = ImageDecodingContext(request: Test.request, data: data, isCompleted: false, previewPolicy: policy)
+            return try #require(ImageDecoders.Default(context: context)).decode(context)
+        }
+
+        let thumbnail = try preview(of: progressive[0..<2000], policy: .thumbnail)
+        let fallback = try preview(of: tricky[0..<7300], policy: .incremental)
+
+        for response in [thumbnail, fallback] {
+            #expect(response.container.isPreview)
+            #expect(response.image.cgImage?.utType == nil)
+            #expect(ImageDecompression.isDecompressionNeeded(for: response.image) == false)
+        }
+    }
 }
 
 // MARK: - Helpers

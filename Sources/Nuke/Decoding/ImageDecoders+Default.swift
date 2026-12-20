@@ -147,6 +147,9 @@ extension ImageDecoders.Default {
         }
         numberOfScans += 1
         let image = ImageDecoders.Default._make(thumb, scale: scale)
+        // Image I/O returns a thumbnail decoded, so there's nothing to
+        // decompress, as with the thumbnail requests.
+        ImageDecompression.setDecompressionNeeded(false, for: image)
         return ImageContainer(image: image, type: assetType, isPreview: true, userInfo: [.scanNumberKey: numberOfScans])
     }
 
@@ -212,6 +215,7 @@ extension ImageDecoders.Default {
         didAttemptThumbnailFallback = true
         numberOfScans += 1
         let image = ImageDecoders.Default._make(cgImage, scale: scale)
+        ImageDecompression.setDecompressionNeeded(false, for: image) // See `_thumbnailPreview`
         return ImageContainer(image: image, type: assetType, isPreview: true, userInfo: [.scanNumberKey: numberOfScans])
     }
 

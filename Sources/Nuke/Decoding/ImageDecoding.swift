@@ -106,7 +106,10 @@ private func makeImageResponse(_ container: ImageContainer, context: ImageDecodi
     // Previews too: Image I/O doesn't keep the bitmap of an image it decoded
     // from partial data, so an undecompressed preview is decoded again each
     // time it's drawn, on the main thread when a view displays it.
-    if context.request.thumbnail == nil {
+    //
+    // Unless the decoder has already said: one that draws the image, as the
+    // PDF one does, returns a bitmap, which decompression would only copy.
+    if context.request.thumbnail == nil && ImageDecompression.isDecompressionNeeded(for: container.image) == nil {
         ImageDecompression.setDecompressionNeeded(true, for: container.image)
     }
     return ImageResponse(container: container, request: context.request, urlResponse: context.urlResponse, cacheType: context.cacheType)
