@@ -128,9 +128,11 @@ struct ImageDecodingProtocolTests {
 
     // MARK: Decompression
 
-    @Test func onlyAFullSizeFinalImageIsMarkedForDecompression() throws {
-        // A preview is replaced within moments, and a thumbnail comes out of
-        // Image I/O already decoded, so decompressing either is wasted work.
+    @Test func fullSizeImagesAndPreviewsAreMarkedForDecompression() throws {
+        // A thumbnail comes out of Image I/O already decoded, so decompressing
+        // it is wasted work. A preview is decoded when it's drawn, and again
+        // each time, because Image I/O doesn't keep the bitmap of an image it
+        // decoded from partial data.
         let progressive = Test.data(name: "progressive", extension: "jpeg")
         var thumbnailRequest = Test.request
         thumbnailRequest.thumbnail = ImageRequest.ThumbnailOptions(maxPixelSize: 64)
@@ -140,8 +142,9 @@ struct ImageDecodingProtocolTests {
         let thumbnailContext = ImageDecodingContext(request: thumbnailRequest, data: Test.data)
         let thumbnail = try #require(ImageDecoders.Default(context: thumbnailContext)).decode(thumbnailContext)
 
+        #expect(preview.isPreview)
         #expect(ImageDecompression.isDecompressionNeeded(for: final.image) == true)
-        #expect(ImageDecompression.isDecompressionNeeded(for: preview.image) == nil)
+        #expect(ImageDecompression.isDecompressionNeeded(for: preview.image) == true)
         #expect(ImageDecompression.isDecompressionNeeded(for: thumbnail.image) == nil)
     }
 }

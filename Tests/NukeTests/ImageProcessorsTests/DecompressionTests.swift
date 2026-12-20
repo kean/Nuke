@@ -179,6 +179,28 @@ struct ImageDecompressionTests {
         #expect(cgImage.canPrepareForDisplayQuietly)
     }
 
+    /// The pipeline decompresses previews too, and `preparingForDisplay()`
+    /// gets the ones of a progressive JPEG.
+    @Test(arguments: ["progressive", "baseline"])
+    func jpegPreviewIsPreparedForDisplayWithoutAnError(name: String) throws {
+        // GIVEN a preview decoded from half of the data
+        let data = Test.data(name: name, extension: "jpeg")
+        let decoder = try #require(ImageDecoders.Default(context: .mock(data: data, isCompleted: false)))
+        let preview = try #require(decoder.decodePartiallyDownloadedData(data.prefix(data.count / 2)))
+        #expect(preview.image.cgImage?.canPrepareForDisplayQuietly == true)
+
+        // WHEN
+        var output: UIImage?
+        let messages = try loggedMessages(containing: "-17102") {
+            output = ImageDecompression.decompress(image: preview.image, isUsingPrepareForDisplay: true)
+        }
+
+        // THEN it's decoded into a bitmap, and nothing is logged
+        #expect(messages.isEmpty, "\(messages)")
+        #expect(output.map { $0 !== preview.image } == true)
+        #expect(output?.sizeInPixels == preview.image.sizeInPixels)
+    }
+
     @Test func pngIsDecompressedWithPrepareForDisplayEnabled() throws {
         // GIVEN a PNG with an alpha channel
         let input = Test.image(named: "swift", extension: "png")

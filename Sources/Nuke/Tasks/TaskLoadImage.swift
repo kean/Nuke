@@ -93,7 +93,9 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
                 }
                 return (result, start.map { (ContinuousClock.now - $0).timeInterval })
             }
-            self.operation = nil
+            if !Task.isCancelled { // A superseded preview leaves the final operation's handle alone
+                self.operation = nil
+            }
             self.diagnostics?.endStage(stage) {
                 $0.processor = processor.identifier
                 $0.isProgressive = !isCompleted
@@ -139,12 +141,18 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
                 let response = self.pipeline.delegate.decompress(response: response, request: self.request, pipeline: self.pipeline)
                 return (response, start.map { (ContinuousClock.now - $0).timeInterval })
             }
-            self.operation = nil
+            if !Task.isCancelled { // A superseded preview leaves the final operation's handle alone
+                self.operation = nil
+            }
             self.diagnostics?.endStage(stage) {
                 $0.isProgressive = !isCompleted
                 $0.workDuration = workDuration
                 $0.setOutput(response.container)
             }
+            // The final image cancels the decompression of a preview, which
+            // can't be stopped once it runs, and a preview done after the
+            // final image would replace it in the memory cache.
+            guard !self.isDisposed else { return }
             self.didReceiveDecompressedImage(response, isCompleted: isCompleted, isFromOwnDiskEntry: isFromOwnDiskEntry)
         }
     }

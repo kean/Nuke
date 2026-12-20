@@ -322,6 +322,35 @@ struct ImagePipelineProgressiveDecodingTests {
         #expect(cache[request] == nil)
     }
 
+    /// The final image cancels the processing of a preview, but one that
+    /// already runs can't be stopped. When it finished, it took the final
+    /// image's operation with it, so cancelling the task no longer cancelled
+    /// the processing of the final image.
+    @Test @ImagePipelineActor func cancellingTheTaskCancelsTheFinalProcessingAfterASupersededPreview() async throws {
+        // GIVEN the final image's processing waiting behind a preview's
+        let processor = PreviewHoldingProcessor()
+        defer { processor.releasePreview() }
+        let queue = pipeline.configuration.imageProcessingQueue
+        let expectation = TestExpectation(queue: queue, count: 2)
+        let task = pipeline.imageTask(with: ImageRequest(url: Test.url, processors: [processor]))
+        await processor.isHoldingPreview.wait()
+        dataLoader.resumeServingChunks(2)
+        await expectation.wait()
+        let final = try #require(expectation.operations.last)
+
+        // WHEN the preview finishes, and the task is cancelled before the
+        // final image's processing starts
+        queue.isSuspended = true
+        processor.releasePreview()
+        await waitUntil { queue.runningCount == 0 }
+        task.cancel()
+
+        // THEN
+        await waitUntil(timeout: .seconds(2)) { final.isCancelled }
+        queue.isSuspended = false
+        await queue.waitUntilAllOperationsAreFinished()
+    }
+
     // MARK: Memory Cache
 
     @Test func intermediateMemoryCachedResultsAreDelivered() async throws {
@@ -373,4 +402,34 @@ struct ImagePipelineProgressiveDecodingTests {
         #expect(previewScale == 7)
     }
 #endif
+}
+
+/// Holds the processing of the first preview until `releasePreview()` is
+/// called, and passes the other images through.
+private final class PreviewHoldingProcessor: ImageProcessing, @unchecked Sendable {
+    let identifier = "PreviewHoldingProcessor"
+    let isHoldingPreview = AsyncGate()
+    private let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var isPreviewHeld = false
+
+    func releasePreview() {
+        release.signal()
+    }
+
+    func process(_ image: PlatformImage) -> PlatformImage? {
+        image
+    }
+
+    func process(_ container: ImageContainer, context: ImageProcessingContext) throws -> ImageContainer {
+        let isHeld = lock.withLock {
+            defer { isPreviewHeld = isPreviewHeld || !context.isCompleted }
+            return !context.isCompleted && !isPreviewHeld
+        }
+        if isHeld {
+            isHoldingPreview.open()
+            release.wait()
+        }
+        return container
+    }
 }
