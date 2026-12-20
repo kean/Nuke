@@ -27,7 +27,9 @@ public struct ImageCacheKey: Hashable, Sendable {
         self.key = MemoryCacheKey(customKey: key)
     }
 
-    public init(request: ImageRequest) {
+    // Borrowed: an init takes its arguments owned, so the caller would
+    // retain the request's storage for the call and the init release it.
+    public init(request: borrowing ImageRequest) {
         self.key = MemoryCacheKey(request)
     }
 

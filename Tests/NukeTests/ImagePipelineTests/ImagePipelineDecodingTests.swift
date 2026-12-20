@@ -270,8 +270,12 @@ struct ImagePipelineDecodingTests {
         // When
         var previewCount = 0
         let task = pipeline.imageTask(with: Test.request)
+        // Subscribe before serving the first chunk: the task is already running,
+        // and a stream gets only the events sent after it is created. A preview
+        // sent before would be lost, and nothing would serve the rest.
+        let events = task.events
         dataLoader.resume()
-        for await event in task.events {
+        for await event in events {
             switch event {
             case .preview:
                 previewCount += 1
