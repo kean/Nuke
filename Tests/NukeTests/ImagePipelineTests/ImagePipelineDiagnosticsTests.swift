@@ -82,7 +82,33 @@ struct ImagePipelineDiagnosticsTests {
             pipeline.recorder?.onLog = { line in lines.withLock { $0.append(line) } }
         }.value
         try await load()
+        // The lines are logged off the actor, after the tasks complete
+        ImagePipeline.Diagnostics.Recorder.logQueue.sync {}
         return lines.withLock { $0 }
+    }
+
+    /// A line takes longer to make than a memory cache hit takes to serve, so
+    /// the actor leaves it to a queue of its own.
+    @Test func logLinesAreMadeOffThePipelineActor() async throws {
+        // GIVEN
+        let pipeline = ImagePipeline {
+            $0.dataLoader = dataLoader
+            $0.imageCache = nil
+            $0.isDiagnosticsLoggingEnabled = true
+        }
+        let queues = OSAllocatedUnfairLock<[String]>(initialState: [])
+        await Task { @ImagePipelineActor in
+            pipeline.recorder?.onLog = { _ in
+                queues.withLock { $0.append(String(cString: __dispatch_queue_get_label(nil))) }
+            }
+        }.value
+
+        // WHEN
+        _ = try await pipeline.image(for: Test.request)
+        ImagePipeline.Diagnostics.Recorder.logQueue.sync {}
+
+        // THEN
+        #expect(queues.withLock { $0 } == [ImagePipeline.Diagnostics.Recorder.logQueue.label])
     }
 
     @Test func loggingRecordsAndLogsWithoutDiagnostics() async throws {

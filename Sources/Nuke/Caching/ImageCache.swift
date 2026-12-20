@@ -130,13 +130,19 @@ extension ImageContainer {
     /// An approximation of what the image costs in memory, in bytes, and what
     /// ``ImageCache`` charges it against its cost limit.
     var memoryCost: Int {
+        memoryCost(of: image.cgImage)
+    }
+
+    /// - parameter cgImage: The bitmap of ``image``, for a caller that has
+    /// already read it.
+    func memoryCost(of cgImage: CGImage?) -> Int {
         // `ImageContainer/animation` shares this buffer, so it is counted once.
         let dataCost = data?.count ?? 0
 
         // bytesPerRow * height gives a rough estimation of how much memory
         // image uses in bytes. In practice this algorithm combined with a
         // conservative default cost limit works OK.
-        guard let cgImage = image.cgImage else {
+        guard let cgImage else {
             return 1 + dataCost
         }
         return cgImage.bytesPerRow * cgImage.height + dataCost

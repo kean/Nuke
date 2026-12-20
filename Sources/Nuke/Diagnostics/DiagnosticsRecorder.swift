@@ -31,8 +31,13 @@ extension ImagePipeline.Diagnostics {
         private let logger: Logger?
         private var nextJobID: UInt64 = 0
 
-        /// Test hook.
-        var onLog: ((String) -> Void)?
+        /// Test hook, called on ``logQueue``.
+        var onLog: (@Sendable (String) -> Void)?
+
+        /// Where the lines are made and logged, in the order the tasks
+        /// finished. A line takes tens of microseconds to make, more than a
+        /// memory cache hit, and the actor has better things to do.
+        nonisolated static let logQueue = DispatchQueue(label: "com.github.kean.Nuke.ImagePipeline.DiagnosticsLog", qos: .utility)
 
         nonisolated init(pipelineID: UUID, signpostLog: OSLog?, isLoggingEnabled: Bool = false) {
             self.pipelineID = pipelineID
@@ -69,18 +74,22 @@ extension ImagePipeline.Diagnostics {
             return JobRecord(id: nextJobID, kind: kind, request: request, recorder: self, signposter: signposter)
         }
 
-        /// Logs the line of a task that finished. It's public in the log:
+        /// Logs the line of a task that finished, on ``logQueue``, so it can
+        /// come after what the task's handlers log. It's public in the log:
         /// the system would otherwise print `<private>` to everyone but an
         /// attached debugger, and ``ImageTask/Metrics/summary`` leaves out
         /// what can't be public.
         func log(_ metrics: ImageTask.Metrics) {
             guard let logger else { return }
-            let summary = metrics.summary
-            onLog?(summary)
-            if metrics.outcome == .failure {
-                logger.error("\(summary, privacy: .public)")
-            } else {
-                logger.notice("\(summary, privacy: .public)")
+            let onLog = self.onLog
+            Self.logQueue.async {
+                let summary = metrics.summary
+                onLog?(summary)
+                if metrics.outcome == .failure {
+                    logger.error("\(summary, privacy: .public)")
+                } else {
+                    logger.notice("\(summary, privacy: .public)")
+                }
             }
         }
     }
