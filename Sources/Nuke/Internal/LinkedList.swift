@@ -122,7 +122,11 @@ final class LinkedList<Element> {
     final class Node {
         var value: Element
         fileprivate var next: Node?
-        fileprivate var previous: Node?
+        // Unretained: while this node is linked, the one before it is held
+        // by its own predecessor's `next`, or by `first`. A strong link both
+        // ways cost a retain and a release per relink, for a cycle that
+        // `remove` breaks anyway.
+        fileprivate unowned(unsafe) var previous: Node?
 
         init(value: Element) {
             self.value = value
