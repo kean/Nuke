@@ -5,6 +5,8 @@
 import Nuke
 import Foundation
 import CoreGraphics
+import OSLog
+import Testing
 
 #if os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
 import UIKit
@@ -159,6 +161,56 @@ func _createChunks(for data: Data, size: Int) -> [Data] {
 func makeUniqueDirectoryURL() -> URL {
     FileManager.default.temporaryDirectory
         .appendingPathComponent("NukeTests-\(UUID().uuidString)", isDirectory: true)
+}
+
+/// Runs the work and returns the messages it logged that contain the text:
+/// what Core Graphics and Image I/O print to the console when they refuse
+/// something and carry on.
+///
+/// Only the messages of the calling thread count, so the tests running
+/// alongside can't add theirs: the frameworks log on the thread that made
+/// the call. A test that calls it is enabled only if ``isOwnLogReadable``.
+func loggedMessages(containing text: String, during work: () throws -> Void) throws -> [String] {
+    guard let messages = try readLoggedMessages(containing: text, timeout: 5, during: work) else {
+        Issue.record("The marker never reached the log store")
+        return []
+    }
+    return messages
+}
+
+/// `true` if the log store returns the entries of this process. On GitHub's
+/// macOS runners it returns none, so a test that reads the console is skipped
+/// there rather than failed: iOS and tvOS run it.
+let isOwnLogReadable: Bool = (try? readLoggedMessages(containing: "", timeout: 3, during: {})) != nil
+
+/// Returns `nil` if a marker logged after the work doesn't reach the store in
+/// time.
+private func readLoggedMessages(containing text: String, timeout: TimeInterval, during work: () throws -> Void) throws -> [String]? {
+    let store = try OSLogStore(scope: .currentProcessIdentifier)
+    var thread: UInt64 = 0
+    pthread_threadid_np(nil, &thread)
+    // The timestamps of the entries can be a little behind `Date()`.
+    let start = Date().addingTimeInterval(-0.05)
+    try work()
+    // A message reaches the store a moment after it's logged, so it's read
+    // once a marker logged after the work is there.
+    let marker = UUID().uuidString
+    Logger(subsystem: "com.github.kean.Nuke.Tests", category: "LoggedMessages").log("\(marker, privacy: .public)")
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        let entries = try store.getEntries(at: store.position(date: start))
+            .compactMap { $0 as? OSLogEntryLog }
+            .filter { $0.threadIdentifier == thread && $0.date >= start }
+        if let end = entries.first(where: { $0.composedMessage == marker })?.date {
+            return entries
+                .filter { $0.date <= end && $0.composedMessage != marker && $0.composedMessage.contains(text) }
+                .map(\.composedMessage)
+        }
+        guard Date() < deadline else {
+            return nil
+        }
+        Thread.sleep(forTimeInterval: 0.02)
+    }
 }
 
 /// A seeded generator, so a randomized sequence of operations is the same on
