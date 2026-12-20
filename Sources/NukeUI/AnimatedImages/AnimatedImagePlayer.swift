@@ -207,17 +207,31 @@ public final class AnimatedImagePlayer: ObservableObject {
         display(frameAt: index)
     }
 
-    /// Picks up where another player of the same animation left off.
+    /// Picks up where another player of the same animation left off: on its
+    /// frame, in its loop, playing or paused, and with its handlers.
     ///
     /// ``AnimatedImageView`` builds a player of its own whenever it outgrows
     /// the size its frames were decoded for; without this the animation would
-    /// start over every time the view was resized.
+    /// start over every time the view was resized. The app reaches that player
+    /// through ``AnimatedImageView/player``, so what it set there – a handler,
+    /// a pause – is the app's, not the old player's, and carries over too.
     func resume(from player: AnimatedImagePlayer) {
+        // Before the seek, so that a frame it finds already decoded at the new
+        // size reaches `onFrame` the way one decoded later would.
+        onFrame = player.onFrame
+        onLoop = player.onLoop
+        onFinish = player.onFinish
         completedLoopCount = player.completedLoopCount
         seek(toFrame: player.currentFrameIndex)
         // After the seek, which clears it: an animation that has played all of
         // its loops stays finished at its new size.
         isFinished = player.isFinished
+        // Paused in place keeps the full buffer, so that resuming doesn't
+        // stall; nobody watching keeps two frames.
+        keepsFullBuffer = player.keepsFullBuffer
+        if player.isPlaying {
+            play()
+        }
     }
 
     // MARK: Memory

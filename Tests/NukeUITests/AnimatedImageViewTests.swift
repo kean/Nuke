@@ -468,6 +468,79 @@ struct AnimatedImageViewTests {
         #expect(grown.currentFrameIndex == 2)
     }
 
+    @Test func carriesTheHandlersOverWhenItDecodesTheFramesAgain() async throws {
+        layOut(CGSize(width: 20, height: 20))
+        display(Test.animatedGIF(frameCount: 4, size: CGSize(width: 400, height: 400)))
+        let player = try #require(view.player)
+        var calls: [String] = []
+        player.onFrame = { _ in calls.append("frame") }
+        player.onLoop = { _ in calls.append("loop") }
+        player.onFinish = { calls.append("finish") }
+
+        layOut(CGSize(width: 60, height: 60))
+
+        // Set through `player`, which is how the app reaches the playback the
+        // view drives: a rotation mustn't silence them.
+        let grown = try #require(view.player)
+        #expect(grown !== player)
+        calls = []
+        grown.onFrame?(Test.image)
+        grown.onLoop?(1)
+        grown.onFinish?()
+        #expect(calls == ["frame", "loop", "finish"])
+    }
+
+    @Test func keepsAPlayerPausedFromOutsidePausedWhenItDecodesTheFramesAgain() async throws {
+        let host = TestWindow(view: view)
+        layOut(CGSize(width: 20, height: 20))
+        display(Test.animatedGIF(frameCount: 4, size: CGSize(width: 400, height: 400)))
+        let player = try #require(view.player)
+        #expect(player.isPlaying)
+        player.pause()
+
+        layOut(CGSize(width: 60, height: 60))
+
+        // On screen and allowed to play, so the view would start it, but the
+        // pause is the app's.
+        let grown = try #require(view.player)
+        #expect(grown !== player)
+        #expect(grown.isPlaying == false)
+        #expect(player.isPlaying == false)
+        // Paused in place, so resuming shouldn't stall.
+        #expect(grown.keepsFullBuffer)
+        host.close()
+    }
+
+    @Test func keepsPlayingWhenItDecodesTheFramesAgain() async throws {
+        let host = TestWindow(view: view)
+        layOut(CGSize(width: 20, height: 20))
+        display(Test.animatedGIF(frameCount: 4, size: CGSize(width: 400, height: 400)))
+        let player = try #require(view.player)
+        #expect(player.isPlaying)
+
+        layOut(CGSize(width: 60, height: 60))
+
+        let grown = try #require(view.player)
+        #expect(grown !== player)
+        #expect(grown.isPlaying)
+        #expect(player.isPlaying == false)
+        host.close()
+    }
+
+    @Test func doesNotStartPlayingOutsideAWindowWhenItDecodesTheFramesAgain() async throws {
+        layOut(CGSize(width: 20, height: 20))
+        display(Test.animatedGIF(frameCount: 4, size: CGSize(width: 400, height: 400)))
+        let player = try #require(view.player)
+        #expect(player.isPlaying == false)
+
+        layOut(CGSize(width: 60, height: 60))
+
+        let grown = try #require(view.player)
+        #expect(grown !== player)
+        #expect(grown.isPlaying == false)
+        #expect(grown.keepsFullBuffer == false)
+    }
+
     @Test func leavesAPlayerItWasGivenAtTheSizeItWasBuiltFor() async throws {
         layOut(CGSize(width: 20, height: 20))
         let source = try #require(AnimatedImageSource(data: Test.animatedGIF(frameCount: 2, size: CGSize(width: 400, height: 400))))
@@ -991,6 +1064,25 @@ struct AnimatedImageViewTests {
         #expect(player?.isPlaying == true)
         await runMainQueue()
         #expect(player?.isPlaying == false)
+        host.close()
+    }
+
+    @Test func aViewThatDefersPausesThePlayerItOutgrewOnTheNextTurn() async throws {
+        let host = TestWindow(view: view)
+        view.defersPlaybackStateUpdates = true
+        layOut(CGSize(width: 20, height: 20))
+        view.animation = Test.animatedGIFSource(frameCount: 4, size: CGSize(width: 400, height: 400))
+        await runMainQueue()
+        let player = try #require(view.player)
+        #expect(player.isPlaying)
+
+        layOut(CGSize(width: 60, height: 60))
+
+        let grown = try #require(view.player)
+        #expect(grown !== player)
+        await runMainQueue()
+        #expect(player.isPlaying == false)
+        #expect(grown.isPlaying)
         host.close()
     }
 

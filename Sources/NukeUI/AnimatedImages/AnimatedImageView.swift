@@ -54,9 +54,20 @@ public final class AnimatedImageView: _PlatformImageView {
     ///
     /// A new one is created every time ``animation`` is set, or at the
     /// first layout for a view that has no size to decode the frames for yet.
+    /// Until that layout this is `nil`, so a handler set on it right after
+    /// ``animation`` goes nowhere: set it once the view is laid out, or assign
+    /// a player of your own.
+    ///
+    /// A view that grows well past the size it decoded the frames for replaces
+    /// the player it made with one at the new size, which carries on from the
+    /// same frame with the same ``AnimatedImagePlayer/onFrame``,
+    /// ``AnimatedImagePlayer/onLoop``, and ``AnimatedImagePlayer/onFinish`` –
+    /// and stays paused if you paused it.
+    ///
     /// Assign your own to control playback from outside the view or to read
     /// ``AnimatedImagePlayer/diagnostics``; the view starts and stops it as it
-    /// moves in and out of a window, exactly as it does its own.
+    /// moves in and out of a window, exactly as it does its own, and leaves it
+    /// at the size it was built for.
     public var player: AnimatedImagePlayer? {
         didSet {
             guard oldValue !== player else { return }
@@ -89,9 +100,20 @@ public final class AnimatedImageView: _PlatformImageView {
             if let image = player?.image {
                 setImageKeepingAnimation(image)
             }
+            // A player that picked up from the one it replaces is playing or
+            // paused the way that one was, and deciding again would start one
+            // the app paused. A view that defers decides on the next turn
+            // anyway, which is when it pauses the player it let go of: that is
+            // the one inside `AnimatedImage`, whose own players nothing outside
+            // it can reach to pause.
+            guard !isResumingPlayer || defersPlaybackStateUpdates else { return }
             updatePlaybackState()
         }
     }
+
+    /// Whether the player being assigned is one the view built to carry on
+    /// from its own at another size.
+    private var isResumingPlayer = false
 
     /// The animation the view is waiting for a size to decode the frames at.
     ///
@@ -528,12 +550,15 @@ public final class AnimatedImageView: _PlatformImageView {
         let player = AnimatedImagePlayer(animation: source, options: options, clock: makeAnimatedImageClock(for: self))
         // Decoding the frames again at another size is not a new animation: a
         // view that grows carries on from the frame it was showing, in the
-        // loop it was on. Read before the assignment below, which is what lets
-        // go of the player it reads.
+        // loop it was on, with what the app set on the player it reached
+        // through `player`. Read before the assignment below, which is what
+        // lets go of the player it reads.
         if let previous = self.player, previous.animation === source {
             player.resume(from: previous)
+            isResumingPlayer = true
         }
         self.player = player
+        isResumingPlayer = false
         ownsPlayer = true
     }
 

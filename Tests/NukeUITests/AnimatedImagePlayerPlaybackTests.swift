@@ -427,6 +427,35 @@ struct AnimatedImagePlayerPlaybackTests {
         #expect(player.currentFrameIndex == 2)
         #expect(player.completedLoopCount == 1)
         #expect(player.isFinished == false)
+        #expect(player.isPlaying)
+    }
+
+    @Test func resumingFromAnotherPlayerCarriesItsHandlersAndItsPause() async {
+        // GIVEN a player of an animation that plays once, which the app has
+        // set handlers on and paused
+        let (previous, _) = AnimatedImageTest.makePlayer(frameCount: 2, loopCount: 1, pool: pool)
+        var calls: [String] = []
+        previous.onFrame = { _ in calls.append("frame") }
+        previous.onLoop = { _ in calls.append("loop") }
+        previous.onFinish = { calls.append("finish") }
+        previous.play()
+        await previous.waitUntilFull()
+        previous.pause()
+
+        // WHEN its frames are decoded again at another size
+        var options = AnimatedImagePlayer.Options()
+        options.maxPixelSize = 4
+        let (player, clock) = AnimatedImageTest.makePlayer(source: previous.animation, options: options, pool: pool)
+        player.resume(from: previous)
+        await player.waitUntilFull()
+
+        // THEN the handlers are the app's, and so is the pause
+        #expect(player.isPlaying == false)
+        #expect(player.keepsFullBuffer)
+        calls = []
+        player.play()
+        for _ in 0..<2 { clock.tick(0.1) }
+        #expect(calls == ["frame", "loop", "finish"])
     }
 
     @Test func resumingFromAFinishedPlayerStaysFinished() async {
