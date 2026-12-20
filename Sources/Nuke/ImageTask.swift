@@ -255,7 +255,10 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     /// The time the task was created, in seconds since 1970 on the clock of
     /// the recorder. `nil` unless diagnostics are on.
     let _createdAt: TimeInterval?
-    private let onEvent: (@Sendable (Event, ImageTask) -> Void)?
+    /// Released once the terminal event is sent: the closure APIs capture
+    /// the caller's closures in it, and the caller often keeps the task, as
+    /// in `self.task = pipeline.loadImage(with: url) { … self … }`.
+    @ImagePipelineActor private var onEvent: (@Sendable (Event, ImageTask) -> Void)?
     @ImagePipelineActor private weak var pipeline: ImagePipeline?
 
     /// Set once during creation, before the task is handed to anyone, then
@@ -401,9 +404,10 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
                 continuation.finish()
             }
             _continuation?.resume(returning: result)
+            onEvent.take()?(event, self)
+        } else {
+            onEvent?(event, self)
         }
-
-        onEvent?(event, self)
         pipeline?.imageTask(self, didProcessEvent: event, isDataTask: isDataTask)
     }
 
