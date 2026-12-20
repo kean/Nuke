@@ -479,6 +479,21 @@ struct AnimatedImagePlayerTests {
         #expect(image.size == CGSize(width: 8, height: 8))
     }
 
+    @Test func downsampledFramesAreTheSizeOfTheAnimation() async throws {
+        var options = AnimatedImagePlayer.Options()
+        options.scale = 2
+        options.maxPixelSize = 4
+        let (player, _) = AnimatedImageTest.makePlayer(size: CGSize(width: 16, height: 8), options: options)
+        await player.waitUntilFull()
+
+        // Fewer pixels, the same points: a frame decoded at a quarter of the
+        // canvas is drawn at its size, so the layout doesn't change when it
+        // replaces the still, or when a view decodes the frames again.
+        let image = try #require(player.image)
+        #expect(try #require(image.cgImage).width == 4)
+        #expect(image.size == CGSize(width: 8, height: 4))
+    }
+
     @Test func showsADifferentImageForEachFrame() async {
         let (player, clock) = AnimatedImageTest.makePlayer(frameCount: 3)
         await player.waitUntilFull()

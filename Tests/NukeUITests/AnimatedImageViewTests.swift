@@ -341,6 +341,44 @@ struct AnimatedImageViewTests {
         #expect(frame.height == 100)
     }
 
+    @Test func keepsItsSizeWhenADownsampledFrameReplacesThePoster() async throws {
+        // What a layout that sizes the view by its content sees: only the width
+        // constrained, a stack view filling proportionally, a self-sizing cell.
+        let data = Test.animatedGIF(frameCount: 4, size: CGSize(width: 400, height: 400))
+        let poster = try #require(PlatformImage(data: data))
+        let animation = try #require(AnimatedImageSource(data: data))
+        layOut(CGSize(width: 20, height: 20))
+        view.display(makeContainer(poster: poster, data: data, animation: animation))
+        let size = view.intrinsicContentSize
+        let player = try #require(view.player)
+        #expect(player.options.maxPixelSize != nil)
+
+        await player.waitUntilFull()
+
+        #expect(view.image === player.image) // A frame replaced the poster
+        #expect(try #require(player.image?.cgImage).width < 400)
+        #expect(view.intrinsicContentSize == size)
+    }
+
+    @Test func keepsItsSizeWhenItDecodesTheFramesAgain() async throws {
+        let data = Test.animatedGIF(frameCount: 4, size: CGSize(width: 400, height: 400))
+        let poster = try #require(PlatformImage(data: data))
+        let animation = try #require(AnimatedImageSource(data: data))
+        layOut(CGSize(width: 20, height: 20))
+        view.display(makeContainer(poster: poster, data: data, animation: animation))
+        let size = view.intrinsicContentSize
+        let player = try #require(view.player)
+        await player.waitUntilFull()
+
+        layOut(CGSize(width: 60, height: 60))
+        let grown = try #require(view.player)
+        await grown.waitUntilFull()
+
+        #expect(grown !== player)
+        #expect(view.image === grown.image)
+        #expect(view.intrinsicContentSize == size)
+    }
+
     @Test func doesNotDeriveASizeForFramesItDrawsUnscaled() async throws {
         // There is no view size to decode for: the frames are drawn at their
         // own size and the view shows whatever part of them fits.
