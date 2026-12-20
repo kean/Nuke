@@ -22,7 +22,7 @@
 
 ## Nuke 14.0.2
 
-*Unreleased*
+*Dec 20, 2026*
 
 - Fix a resumed download returning corrupted data, and storing it in the disk cache, when the server responds with a range other than the rest of the file – https://github.com/kean/Nuke/pull/1132
 - Fix processors and thumbnails sized in points producing images at half the resolution on visionOS – https://github.com/kean/Nuke/pull/1134
