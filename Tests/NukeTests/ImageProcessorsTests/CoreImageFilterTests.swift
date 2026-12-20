@@ -307,6 +307,55 @@ struct ImageProcessorsCoreImageFilterTests {
         #expect(filter.value(forKey: kCIInputImageKey) == nil)
     }
 
+    // MARK: - Color
+
+    /// A Display P3 photo, what an iPhone camera takes, keeps the colors that
+    /// sRGB has no room for, as it does through the processors that draw with
+    /// Core Graphics.
+    @Test func filterKeepsWideGamutColors() throws {
+        // GIVEN the reddest red Display P3 has, outside sRGB
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let red = try #require(CGColor(colorSpace: p3, components: [1, 0, 0, 1]))
+        let input = Test.platformImage(try #require(Test.makeImage(width: 8, height: 8, colorSpace: p3, alphaInfo: .noneSkipLast, color: red)))
+
+        // WHEN it goes through a filter that changes nothing
+        let output = try #require(ImageProcessors.CoreImageFilter(name: "CIColorControls").process(input))
+
+        // THEN
+        let cgImage = try #require(output.cgImage)
+        #expect(cgImage.colorSpace?.name == CGColorSpace.displayP3)
+        #expect(displayP3Components(of: cgImage) == [255, 0, 0])
+    }
+
+    /// A color space the output can't have, like the gray of a grayscale
+    /// JPEG, gets sRGB, the space the context works in.
+    @Test func filterRendersAGrayscaleImageInSRGB() throws {
+        // GIVEN
+        let input = Test.grayscaleImage(width: 8, height: 8)
+
+        // WHEN
+        let output = try #require(ImageProcessors.CoreImageFilter(name: "CIColorControls").process(input))
+
+        // THEN
+        #expect(output.cgImage?.colorSpace?.name == CGColorSpace.sRGB)
+    }
+
+    /// `ImageEncoders.Default` picks JPEG for an image without alpha and PNG
+    /// for one with it, so a filter must not add an alpha channel.
+    @Test(arguments: [true, false])
+    func filterKeepsTheOpacity(isOpaque: Bool) throws {
+        // GIVEN
+        let input = Test.rgbImage(width: 8, height: 8, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1), alphaInfo: isOpaque ? .noneSkipLast : .premultipliedLast)
+
+        // WHEN
+        let output = try #require(ImageProcessors.CoreImageFilter(name: "CISepiaTone").process(input))
+
+        // THEN
+        #expect(output.cgImage?.isOpaque == isOpaque)
+        let data = try #require(ImageEncoders.Default().encode(output))
+        #expect(AssetType(data) == (isOpaque ? .jpeg : .png))
+    }
+
 #if os(iOS) || os(tvOS) || os(visionOS)
     @Test func filterPreservesScaleAndOrientation() throws {
         // GIVEN a @3x image rotated by the orientation
@@ -321,6 +370,19 @@ struct ImageProcessorsCoreImageFilterTests {
         #expect(output.size == input.size)
     }
 #endif
+}
+
+/// The top-left pixel of the image, read in Display P3.
+private func displayP3Components(of image: CGImage) -> [UInt8]? {
+    guard let p3 = CGColorSpace(name: CGColorSpace.displayP3),
+          let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+          let data = context.data else {
+        return nil
+    }
+    context.interpolationQuality = .none
+    context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let pixel = data.assumingMemoryBound(to: UInt8.self)
+    return [pixel[0], pixel[1], pixel[2]]
 }
 
 private func maxDifference(_ lhs: [UInt8], _ rhs: [UInt8]) -> Int {

@@ -33,6 +33,7 @@
 - Fix a crash printing a decoded `ImageTask/Metrics` whose duration is shorter than its stages – https://github.com/kean/Nuke/pull/1147
 - Fix `ImagePipeline/Diagnostics-swift.struct/isEnabled` set to `false` still recording the work of the tasks it leaves out, and the delegate's `cacheKey(for:pipeline:)` and `imageCache(for:pipeline:)` called twice per memory lookup with diagnostics on – https://github.com/kean/Nuke/pull/1147
 - Fix the log lines of `ImagePipeline/Configuration-swift.struct/isDiagnosticsLoggingEnabled` being made on the pipeline actor – https://github.com/kean/Nuke/pull/1147
+- Fix `ImageProcessors/CoreImageFilter` clipping Display P3 and other wide-gamut colors to sRGB – https://github.com/kean/Nuke/pull/1150
 
 ## Nuke 14.0.1
 

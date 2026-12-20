@@ -101,6 +101,8 @@ extension ImageProcessors {
 
         private static let _context = OSAllocatedUnfairLock(initialState: CIContext(options: [.priorityRequestLow: true]))
 
+        private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
         static func applyFilter(named name: String, parameters: [String: any Sendable] = [:], to image: PlatformImage) throws -> PlatformImage {
             guard let filter = CIFilter(name: name, parameters: parameters) else {
                 throw Error.failedToCreateFilter(name: name, parameters: "\(parameters)")
@@ -132,11 +134,16 @@ extension ImageProcessors {
                 }
                 throw Error.inputImageIsEmpty(inputImage: "\(image)")
             }
-            filter.setValue(try getCIImage(), forKey: kCIInputImageKey)
+            let inputImage = try getCIImage()
+            filter.setValue(inputImage, forKey: kCIInputImageKey)
             guard let outputImage = filter.outputImage else {
                 throw Error.failedToApplyFilter(name: filter.name)
             }
-            guard let imageRef = context.createCGImage(outputImage, from: outputImage.extent) else {
+            // Without a color space, the context renders in its own, sRGB,
+            // which clips a wide-gamut image such as a Display P3 photo, and
+            // tags the output device RGB.
+            let colorSpace = inputImage.colorSpace.flatMap { $0.model == .rgb && $0.isBitmapContextDestination ? $0 : nil } ?? sRGB
+            guard let imageRef = context.createCGImage(outputImage, from: outputImage.extent, format: .RGBA8, colorSpace: colorSpace) else {
                 throw Error.failedToCreateOutputCGImage(extent: outputImage.extent, image: "\(outputImage)")
             }
             return PlatformImage.make(cgImage: imageRef, source: image)

@@ -224,6 +224,23 @@ extension CGContext {
     }
 }
 
+extension CGColorSpace {
+    /// Returns `true` if the canvas the processors and the decompression draw
+    /// in, with 8 bits per component and an alpha channel or a skipped one,
+    /// can have the color space. The indexed space of a palette PNG can't be
+    /// drawn into, CMYK and Lab have no such layout, and an extended-range
+    /// space needs floating-point components.
+    var isBitmapContextDestination: Bool {
+        guard supportsOutput, !CGColorSpaceUsesExtendedRange(self) else {
+            return false
+        }
+        switch model {
+        case .rgb, .monochrome: return true
+        default: return false
+        }
+    }
+}
+
 extension CGFloat {
     func converted(to unit: ImageProcessingOptions.Unit) -> CGFloat {
         switch unit {
