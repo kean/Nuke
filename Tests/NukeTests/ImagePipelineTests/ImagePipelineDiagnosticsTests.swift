@@ -701,6 +701,37 @@ struct ImagePipelineDiagnosticsTests {
         #expect(lookups.allSatisfy { $0.attributedDuration == 0 })
     }
 
+    /// Every copy of a job lists every task that reached it. The copies of N
+    /// coalesced tasks share the list instead of holding N² IDs between them.
+    @Test func coalescedRecordsShareTheTaskIDsOfAJob() async throws {
+        // GIVEN tasks coalesced on one download
+        let count = 50
+        let tasks = await withSuspendedDataLoading(for: pipeline, expectedCount: count) {
+            (0..<count).map { _ in pipeline.imageTask(with: Test.request) }
+        }
+        for task in tasks {
+            _ = try await task.response
+        }
+
+        // THEN every copy lists every task
+        let records = tasks.compactMap(\.metrics)
+        #expect(records.count == count)
+        let jobIDs = records[0].jobs.map(\.id)
+        #expect(jobIDs.count == 3)
+        for record in records {
+            #expect(record.jobs.map(\.id) == jobIDs)
+            for job in record.jobs {
+                #expect(Set(job.taskIDs) == Set(tasks.map(\.taskID)))
+            }
+        }
+
+        // THEN the copies of a job share one list
+        for index in jobIDs.indices {
+            let lists = Set(records.map { $0.jobs[index].taskIDs.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress) } })
+            #expect(lists.count == 1, "job \(jobIDs[index]): \(lists.count) lists")
+        }
+    }
+
     @Test func coalescingWithDifferentProcessorsSharesTheOriginal() async throws {
         // GIVEN
         let processors = MockProcessorFactory()

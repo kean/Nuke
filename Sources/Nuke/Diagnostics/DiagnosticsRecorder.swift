@@ -254,9 +254,14 @@ extension ImagePipeline.Diagnostics {
         private var job: Job
         /// The job this one subscribed to.
         private(set) var parent: JobRecord?
-        /// Every task that reached the job, in the order they did. The first
-        /// one created it.
-        private var joins: [Join] = []
+        /// Every task that reached the job, in the order they did. Every
+        /// record of the job carries the list, so they share this one rather
+        /// than each making a copy: with N coalesced tasks, that's N lists of
+        /// N IDs.
+        private var taskIDs: [UInt64] = []
+        /// When each task that joined the job did. A task that isn't here
+        /// reached the job by creating it.
+        private var joinedAt: [UInt64: TimeInterval] = [:]
         /// `nil` if the job sends no signposts.
         private let signposter: OSSignposter?
         private var signpostInterval: OSSignpostIntervalState?
@@ -264,12 +269,6 @@ extension ImagePipeline.Diagnostics {
         private var stageSignpostIntervals: [Int: OSSignpostIntervalState] = [:]
 
         var id: UInt64 { job.id }
-
-        private struct Join {
-            let taskID: UInt64
-            /// `nil` if the task's chain created the job.
-            let joinedAt: TimeInterval?
-        }
 
         init(id: UInt64, kind: Job.Kind, request: ImageRequest, recorder: Recorder, signposter: OSSignposter?) {
             self.recorder = recorder
@@ -304,18 +303,22 @@ extension ImagePipeline.Diagnostics {
             child.job.parentID = job.id
             if didJoin {
                 let now = recorder.now
-                for join in child.joins {
-                    addJoin(join.taskID, at: now)
+                for taskID in child.taskIDs {
+                    addJoin(taskID, at: now)
                 }
             } else {
                 // Created on behalf of the tasks the child already has, who
                 // reached it at the same time they reached the child.
-                joins = child.joins
+                taskIDs = child.taskIDs
+                joinedAt = child.joinedAt
             }
         }
 
         private func addJoin(_ taskID: UInt64, at joinedAt: TimeInterval?) {
-            joins.append(Join(taskID: taskID, joinedAt: joinedAt))
+            taskIDs.append(taskID)
+            if let joinedAt {
+                self.joinedAt[taskID] = joinedAt
+            }
             parent?.addJoin(taskID, at: joinedAt ?? recorder.now)
         }
 
@@ -430,11 +433,11 @@ extension ImagePipeline.Diagnostics {
         /// durations are clamped to.
         func makeSnapshot(for task: TaskRecord, at taskEnd: TimeInterval) -> Job {
             var copy = job
-            // The first join is the creator only if it didn't join: the task
+            // The first task is the creator only if it didn't join: the task
             // that created the job may not have been recorded.
-            copy.createdByTaskID = joins.first.flatMap { $0.joinedAt == nil ? $0.taskID : nil } ?? 0
-            copy.taskIDs = joins.map(\.taskID)
-            copy.joinedAt = joins.first { $0.taskID == task.taskID }?.joinedAt
+            copy.createdByTaskID = taskIDs.first.flatMap { joinedAt[$0] == nil ? $0 : nil } ?? 0
+            copy.taskIDs = taskIDs
+            copy.joinedAt = joinedAt[task.taskID]
             copy.stages = job.stages.map { $0.attributed(joinedAt: copy.joinedAt, taskEnd: taskEnd) }
             return copy
         }
