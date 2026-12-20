@@ -182,13 +182,14 @@ extension ImagePipeline {
 
         /// The log the pipeline sends `os_signpost` intervals to while
         /// diagnostics are on: one per task, one per job, and one per stage –
-        /// a cache lookup, a download, a decode – so they can be seen in the
-        /// os_signpost and Points of Interest instruments. Set to `nil` to
-        /// record the diagnostics without them.
+        /// a download, a decode – so they can be seen in the os_signpost
+        /// instrument. A memory cache lookup or store is a single event. Set
+        /// to `nil` to record the diagnostics without them.
         ///
         /// The signposts follow ``isDiagnosticsEnabled`` and
-        /// ``ImagePipeline/Diagnostics-swift.struct/isEnabled``, and cost next
-        /// to nothing while no tool is recording them.
+        /// ``ImagePipeline/Diagnostics-swift.struct/isEnabled``. They're sent
+        /// whether a tool records them or not, and they're most of what the
+        /// recording costs.
         ///
         /// - important: The signpost of every task and job has the full URL of
         /// the request, with the query string, marked as `.public`. It goes to

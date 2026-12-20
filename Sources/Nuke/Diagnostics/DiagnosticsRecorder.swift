@@ -120,7 +120,7 @@ extension ImagePipeline.Diagnostics {
             self.signposter = signposter
             if let signposter {
                 let request = task.request
-                signpostInterval = signposter.beginInterval("ImageTask", id: signposter.makeSignpostID(), "#\(task.taskID) \(request.signpostMessage, privacy: .public)")
+                signpostInterval = signposter.beginInterval("ImageTask", id: signposter.makeSignpostID(), "\("#\(task.taskID) \(request.signpostMessage)", privacy: .public)")
             }
         }
 
@@ -167,7 +167,8 @@ extension ImagePipeline.Diagnostics {
 
             let source = outcome == .success ? Self.source(of: jobs) : nil
             if let signpostInterval {
-                signposter?.endInterval("ImageTask", signpostInterval, "\(outcome.rawValue, privacy: .public) \(source?.rawValue ?? "", privacy: .public)")
+                let message = source.map { "\(outcome.rawValue) \($0.rawValue)" } ?? outcome.rawValue
+                signposter?.endInterval("ImageTask", signpostInterval, "\(message, privacy: .public)")
             }
 
             let metrics = ImageTask.Metrics(
@@ -272,7 +273,7 @@ extension ImagePipeline.Diagnostics {
             )
             self.signposter = signposter
             if let signposter {
-                signpostInterval = signposter.beginInterval(kind.signpostName, id: signposter.makeSignpostID(), "job \(id) \(request.signpostMessage, privacy: .public)")
+                signpostInterval = signposter.beginInterval(kind.signpostName, id: signposter.makeSignpostID(), "\("job \(id) \(request.signpostMessage)", privacy: .public)")
             }
         }
 
@@ -375,7 +376,7 @@ extension ImagePipeline.Diagnostics {
             job.stages.append(stage)
             // It is over by now, so it is an event, not an interval.
             let id = job.id
-            signposter?.emitEvent(kind.signpostName, "job \(id) \(stage.signpostMessage, privacy: .public)")
+            signposter?.emitEvent(kind.signpostName, "\("job \(id) \(stage.signpostMessage)", privacy: .public)")
         }
 
         /// The first chunk of a download arrived.

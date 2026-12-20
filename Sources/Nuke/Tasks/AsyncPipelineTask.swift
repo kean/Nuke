@@ -105,10 +105,12 @@ extension AsyncPipelineTask {
               let imageCache = pipeline.delegate.imageCache(for: request, pipeline: pipeline) else {
             return nil
         }
-        let stage = diagnostics.beginStage(.memoryLookup)
+        // A lookup is over in a microsecond, so it's recorded the way a store
+        // is: as one signpost event rather than an interval.
+        let start = ContinuousClock.now
         let key = pipeline.cache.makeImageCacheKey(for: request)
         let container = imageCache[key]
-        diagnostics.endStage(stage) {
+        diagnostics.recordStage(.memoryLookup, from: start) {
             $0.result = container == nil ? .miss : .hit
             $0.cacheKey = pipeline.cache.makeImageCacheKeyDigest(for: key, request: request)
             if container?.isPreview == true {
