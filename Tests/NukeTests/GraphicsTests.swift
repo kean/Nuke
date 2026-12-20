@@ -530,6 +530,101 @@ struct GraphicsTests {
         #expect(cgImage.bitsPerComponent == 8)
         #expect(cgImage.isOpaque)
     }
+
+    /// Core Graphics logs every context it refuses, so the color spaces it
+    /// can't draw into at 8 bits per component aren't tried first: each
+    /// image in one of them would log an error every time it's decompressed
+    /// or processed.
+    @Test(arguments: GraphicsSourceFormat.allCases)
+    func drawingImagesInOtherPixelFormatsLogsNothing(format: GraphicsSourceFormat) throws {
+        // Given
+        let input = try #require(format.makeImage(width: 40, height: 30))
+
+        // When
+        let messages = try loggedMessages(containing: "CGBitmapContext") {
+            #expect(input.draw(inCanvasWithSize: CGSize(width: 20, height: 15)) != nil)
+        }
+
+        // Then
+        #expect(messages.isEmpty, "\(messages)")
+    }
+
+    /// The processors that pick a color space of their own for the canvas.
+    @Test(arguments: GraphicsSourceFormat.allCases)
+    func processingImagesInOtherPixelFormatsLogsNothing(format: GraphicsSourceFormat) throws {
+        // Given
+        let input = try #require(format.makeImage(width: 40, height: 30))
+
+        // When
+        let messages = try loggedMessages(containing: "CGBitmapContext") {
+            #expect(input.processed.byTinting(with: .red) != nil)
+            #expect(input.processed.byAddingRoundedCorners(radius: 4) != nil)
+#if os(iOS) || os(tvOS) || os(macOS) || os(visionOS)
+            #expect(ImageProcessors.GaussianBlur(radius: 2).process(input) != nil)
+#endif
+        }
+
+        // Then
+        #expect(messages.isEmpty, "\(messages)")
+    }
+
+    /// The kind of PNG that pngquant, TinyPNG, and most of the web optimizers
+    /// produce.
+    @Test func decompressingAPalettePNGLogsNothing() throws {
+        // Given
+        let palette = try #require(GraphicsSourceFormat.indexed.makeImage(width: 32, height: 32)?.cgImage)
+        let png = try #require(Test.encode([palette], as: "public.png"))
+        let input = try ImageDecoders.Default().decode(png).image
+        #expect(input.cgImage?.colorSpace?.model == .indexed)
+
+        // When
+        let messages = try loggedMessages(containing: "CGBitmapContext") {
+            #expect(ImageDecompression.decompress(image: input) !== input)
+        }
+
+        // Then
+        #expect(messages.isEmpty, "\(messages)")
+    }
+
+    @Test func resizingACMYKJPEGLogsNothing() throws {
+        // Given
+        let cmyk = try #require(GraphicsSourceFormat.cmyk.makeImage(width: 64, height: 64)?.cgImage)
+        let jpeg = try #require(Test.encode([cmyk], as: "public.jpeg"))
+        let input = try ImageDecoders.Default().decode(jpeg).image
+        #expect(input.cgImage?.colorSpace?.model == .cmyk)
+
+        // When
+        let messages = try loggedMessages(containing: "CGBitmapContext") {
+            #expect(ImageProcessors.Resize(size: CGSize(width: 32, height: 32), unit: .pixels).process(input) != nil)
+        }
+
+        // Then
+        #expect(messages.isEmpty, "\(messages)")
+    }
+
+    @Test(arguments: [
+        (CGColorSpace.sRGB as String, true),
+        (CGColorSpace.displayP3 as String, true),
+        (CGColorSpace.itur_2100_PQ as String, true),
+        (CGColorSpace.linearGray as String, true),
+        (CGColorSpace.extendedSRGB as String, false),
+        (CGColorSpace.extendedGray as String, false),
+        (CGColorSpace.genericCMYK as String, false),
+        (CGColorSpace.genericLab as String, false)
+    ])
+    func colorSpaceIsABitmapContextDestination(name: String, isDestination: Bool) throws {
+        let colorSpace = try #require(CGColorSpace(name: name as CFString))
+        #expect(colorSpace.isBitmapContextDestination == isDestination)
+        if isDestination {
+            // The other way round would log an error.
+            #expect(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) != nil)
+        }
+    }
+
+    @Test func indexedColorSpaceIsNotABitmapContextDestination() throws {
+        let colorSpace = try #require(CGColorSpace(indexedBaseSpace: CGColorSpaceCreateDeviceRGB(), last: 0, colorTable: [0, 0, 0]))
+        #expect(!colorSpace.isBitmapContextDestination)
+    }
 }
 
 /// Source pixel formats other than 8-bit RGB and grayscale.
@@ -537,11 +632,12 @@ enum GraphicsSourceFormat: CaseIterable, Sendable {
     case cmyk
     case indexed
     case grayscale16
+    case extendedRange
 
     /// The color space model of the canvas the image ends up drawn in.
     var expectedModel: CGColorSpaceModel {
         switch self {
-        case .cmyk, .indexed: .rgb
+        case .cmyk, .indexed, .extendedRange: .rgb
         case .grayscale16: .monochrome
         }
     }
@@ -553,6 +649,15 @@ enum GraphicsSourceFormat: CaseIterable, Sendable {
             cgImage = Test.makeImage(width: width, height: height, colorSpace: CGColorSpaceCreateDeviceCMYK(), alphaInfo: .none, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         case .grayscale16:
             cgImage = Test.makeImage(width: width, height: height, bitsPerComponent: 16, colorSpace: CGColorSpaceCreateDeviceGray(), alphaInfo: .none, color: CGColor(gray: 0.5, alpha: 1))
+        case .extendedRange:
+            // The floating-point pixels an HDR image is decoded to.
+            guard let space = CGColorSpace(name: CGColorSpace.extendedSRGB),
+                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 32, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.floatComponents.rawValue) else {
+                return nil
+            }
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            cgImage = context.makeImage()
         case .indexed:
             // A two-color palette, the kind a palette PNG decodes to.
             let palette: [UInt8] = [255, 0, 0, 0, 0, 255]
