@@ -27,7 +27,7 @@ final class MemoryCacheKey: Hashable, Sendable {
         self._hashValue = hasher.finalize()
     }
 
-    init(_ request: ImageRequest) {
+    init(_ request: borrowing ImageRequest) {
         self.key = request.imageID
         self.isCustomKey = false
         self.scale = Float(request.scale)
@@ -67,7 +67,7 @@ final class TaskLoadImageKey: Hashable, Sendable {
     // the task is disposed.
     private let _hashValue: Int
 
-    init(_ request: ImageRequest) {
+    init(_ request: borrowing ImageRequest) {
         self.loadKey = TaskFetchOriginalImageKey(request)
         self.options = request.options
         self.processors = request.processorsIdentity
@@ -97,7 +97,7 @@ struct TaskFetchOriginalImageKey: Hashable {
     private let thumbnail: ImageRequest.ThumbnailOptions?
     private let scale: Float
 
-    init(_ request: ImageRequest) {
+    init(_ request: borrowing ImageRequest) {
         self.dataLoadKey = TaskFetchOriginalDataKey(request)
         self.scale = Float(request.scale)
         self.thumbnail = request.thumbnail
@@ -123,7 +123,7 @@ struct TaskFetchOriginalDataKey: Hashable {
     private let cachePolicy: URLRequest.CachePolicy
     private let flags: Flags
 
-    init(_ request: ImageRequest) {
+    init(_ request: borrowing ImageRequest) {
         self.imageID = request.originalImageID
         var flags: Flags = []
         if request.options.contains(.skipDataLoadingQueue) {
