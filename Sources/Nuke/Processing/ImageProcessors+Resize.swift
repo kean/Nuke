@@ -105,6 +105,14 @@ extension ImageProcessors {
             identifier += contentMode.description
             identifier += crop ? ",crop=true" : ",crop=false"
             identifier += upscale ? ",upscale=true" : ",upscale=false"
+            // Without it, `init(width:)` would share its keys with a `Resize`
+            // to the size with the placeholder in it, which makes a different
+            // image. `.size` adds nothing, so its keys stay the same.
+            switch fit {
+            case .size: break
+            case .width: identifier += ",fit=width"
+            case .height: identifier += ",fit=height"
+            }
             return identifier
         }
 

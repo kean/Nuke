@@ -127,13 +127,29 @@ struct ImageProcessingOptionsTests {
     /// of `0...1`, which used to produce malformed hex, e.g. `"#1170000"`.
     @Test func hexForWideGamutColorIsWellFormed() throws {
         let hex = try #require(Color(displayP3Red: 1, green: 0, blue: 0, alpha: 1).hex)
-        #expect(hex == "#FF0000")
+        #expect(hex.hasPrefix("#FF0000("))
     }
 
     @Test func hexForWideGamutColorWithNegativeComponentsIsWellFormed() throws {
         let hex = try #require(Color(displayP3Red: 0, green: 1, blue: 0, alpha: 1).hex)
-        #expect(hex.count == 7)
-        #expect(hex.dropFirst().filter(\.isHexDigit).count == 6)
+        #expect(hex.prefix(7).dropFirst().filter(\.isHexDigit).count == 6)
+        #expect(hex.dropFirst(7).hasPrefix("("))
+    }
+
+    /// The hex is part of the cache keys of `Tint` and of the processors that
+    /// draw a border. Clamped alone, a color outside of sRGB had the hex of
+    /// the sRGB color it was clamped to, and the two shared their entries.
+    @Test func hexForWideGamutColorIsItsOwn() throws {
+        let p3 = Color(displayP3Red: 1, green: 0, blue: 0, alpha: 1)
+        #expect(p3.hex != Color.red.hex)
+        #expect(ImageProcessors.Tint(color: p3).identifier != ImageProcessors.Tint(color: .red).identifier)
+        #expect(ImageProcessingOptions.Border(color: p3).description != ImageProcessingOptions.Border(color: .red).description)
+    }
+
+    /// A color that's in sRGB keeps the hex it had, whatever space it's in.
+    @Test func hexForColorInSRGBGamutHasNoComponents() throws {
+        #expect(Color(displayP3Red: 0.5, green: 0.5, blue: 0.5, alpha: 1).hex?.count == 7)
+        #expect(Color(white: 0.5, alpha: 1).hex == "#808080")
     }
 
     /// Pattern colors have no sRGB representation. They used to report all-zero

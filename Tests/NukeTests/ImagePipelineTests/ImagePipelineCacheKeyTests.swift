@@ -27,16 +27,16 @@ struct ImagePipelineCacheKeyTests {
         (ImageRequest(url: Test.url).with { $0.thumbnail = .init(size: CGSize(width: 400, height: 400), unit: .pixels, contentMode: .aspectFit) },
          "http://test.com/example.jpegcom.github/kean/nuke/thumbnail?width=400.0,height=400.0,contentMode=.aspectFit,options=truetruetruetrue"),
         (ImageRequest(url: Test.url, processors: [ImageProcessors.Resize(width: 320, unit: .pixels), ImageProcessors.Circle()]),
-         "http://test.com/example.jpegcom.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=falsecom.github.kean/nuke/circle"),
+         "http://test.com/example.jpegcom.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false,fit=widthcom.github.kean/nuke/circle"),
         // A composition adds the identifiers of its processors as is
         (ImageRequest(url: Test.url, processors: [ImageProcessors.Composition([ImageProcessors.Resize(width: 320, unit: .pixels), ImageProcessors.Circle()]), ImageProcessors.Anonymous(id: "1", { $0 })]),
-         "http://test.com/example.jpegcom.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=falsecom.github.kean/nuke/circle1"),
+         "http://test.com/example.jpegcom.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false,fit=widthcom.github.kean/nuke/circle1"),
         // An empty identifier adds nothing
         (ImageRequest(url: Test.url, processors: [ImageProcessors.Anonymous(id: "", { $0 }), ImageProcessors.Resize(width: 320, unit: .pixels), ImageProcessors.Anonymous(id: "", { $0 })]),
-         "http://test.com/example.jpegcom.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false"),
+         "http://test.com/example.jpegcom.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false,fit=width"),
         // Without a URL, only the processors are left
         (ImageRequest(url: nil, processors: [ImageProcessors.Resize(width: 320, unit: .pixels)]),
-         "com.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false"),
+         "com.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false,fit=width"),
         (ImageRequest(url: nil), "")
     ])
     func dataKeyFormat(request: ImageRequest, key: String) {

@@ -661,7 +661,10 @@ extension Color {
     /// - note: The components are clamped to `0...1`. The colors in the
     /// extended sRGB space – which is what a P3 color converts to – have
     /// components outside of that range and would otherwise produce malformed
-    /// hex, e.g. `"117"` for `1.093`.
+    /// hex, e.g. `"117"` for `1.093`. For such a color, the hex is followed by
+    /// its components, e.g. `"#FF0000(1.0931,-0.2267,-0.1501)"`: the hex is
+    /// part of the cache keys of the processors that draw the color, and alone
+    /// it would be the same as the hex of the color it's clamped to.
     var hex: String? {
         var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
 #if os(macOS)
@@ -670,7 +673,9 @@ extension Color {
         // colorspace – including the grays, e.g. `.black`, and the catalog
         // colors, e.g. `.labelColor`. `usingColorSpace(_:)` returns `nil` for
         // the colors that can't be converted at all, e.g. pattern colors.
-        guard let color = usingColorSpace(.sRGB) else {
+        // Extended, so that a color outside of sRGB keeps the components that
+        // tell it apart.
+        guard let color = usingColorSpace(.extendedSRGB) else {
             return nil
         }
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
@@ -682,10 +687,17 @@ extension Color {
         }
 #endif
         let components = [r, g, b, a < 1 ? a : nil]
-        return "#" + components
+        var hex = "#" + components
             .compactMap { $0 }
             .map { String(format: "%02lX", lroundf(Float(min(max($0, 0), 1)) * 255)) }
             .joined()
+        // Only past what rounds to `00` or `FF`: a color converted from
+        // another RGB space can be off by a rounding error, and the keys of
+        // the colors in sRGB stay the same.
+        if [r, g, b].contains(where: { !(0...255).contains(lroundf(Float($0) * 255)) }) {
+            hex += "(" + [r, g, b].map { String(format: "%.4f", Double($0)) }.joined(separator: ",") + ")"
+        }
+        return hex
     }
 }
 

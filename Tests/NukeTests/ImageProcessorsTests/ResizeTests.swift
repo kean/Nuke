@@ -395,6 +395,26 @@ struct ImageProcessorsResizeTests {
 
     /// The size in points is converted to pixels before it becomes part of the
     /// identifiers.
+    /// `init(width:)` and `init(height:)` keep a placeholder for the other
+    /// dimension in their size, and used to share their identifier, and with
+    /// it their disk cache entries, with a `Resize` to that size.
+    @Test func resizeToWidthOrHeightHasAnIdentifierOfItsOwn() throws {
+        // Given an image taller than the placeholder
+        let image = Test.rgbImage(width: 100, height: 20_000)
+        let toWidth = ImageProcessors.Resize(width: 100, unit: .pixels)
+        let toSize = ImageProcessors.Resize(size: CGSize(width: 100, height: 9999), unit: .pixels, contentMode: .aspectFit)
+        let toHeight = ImageProcessors.Resize(height: 100, unit: .pixels)
+        let toWideSize = ImageProcessors.Resize(size: CGSize(width: 9999, height: 100), unit: .pixels, contentMode: .aspectFit)
+
+        // When/Then they make different images
+        #expect(try #require(toWidth.process(image)).sizeInPixels != (try #require(toSize.process(image)).sizeInPixels))
+
+        // Then
+        #expect(toWidth.identifier != toSize.identifier)
+        #expect(toHeight.identifier != toWideSize.identifier)
+        #expect(toWidth.identifier != toHeight.identifier)
+    }
+
     @Test @MainActor func pointsAndPixelsProduceTheSameIdentifiers() {
         let pixels = ImageProcessors.Resize(size: CGSize(width: 30, height: 30), unit: .pixels)
         let points = ImageProcessors.Resize(size: CGSize(width: 30 / Screen.scale, height: 30 / Screen.scale), unit: .points)
@@ -407,8 +427,8 @@ struct ImageProcessorsResizeTests {
     /// orphans every processed image that is already on disk.
     @Test(arguments: [
         (ImageProcessors.Resize(size: CGSize(width: 320, height: 240), unit: .pixels), "com.github.kean/nuke/resize?s=(320.0, 240.0),cm=.aspectFill,crop=false,upscale=false"),
-        (ImageProcessors.Resize(width: 320, unit: .pixels), "com.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false"),
-        (ImageProcessors.Resize(height: 240, unit: .pixels, upscale: true), "com.github.kean/nuke/resize?s=(9999.0, 240.0),cm=.aspectFit,crop=false,upscale=true"),
+        (ImageProcessors.Resize(width: 320, unit: .pixels), "com.github.kean/nuke/resize?s=(320.0, 9999.0),cm=.aspectFit,crop=false,upscale=false,fit=width"),
+        (ImageProcessors.Resize(height: 240, unit: .pixels, upscale: true), "com.github.kean/nuke/resize?s=(9999.0, 240.0),cm=.aspectFit,crop=false,upscale=true,fit=height"),
         // Every content mode, crop, and upscale
         (ImageProcessors.Resize(size: CGSize(width: 30, height: 40), unit: .pixels, contentMode: .aspectFill, crop: false, upscale: false), "com.github.kean/nuke/resize?s=(30.0, 40.0),cm=.aspectFill,crop=false,upscale=false"),
         (ImageProcessors.Resize(size: CGSize(width: 30, height: 40), unit: .pixels, contentMode: .aspectFill, crop: false, upscale: true), "com.github.kean/nuke/resize?s=(30.0, 40.0),cm=.aspectFill,crop=false,upscale=true"),
