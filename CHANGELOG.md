@@ -29,6 +29,11 @@
 - Fix a request with `allowsConstrainedNetworkAccess` or `allowsExpensiveNetworkAccess` set to `false` sharing a download with one without it – https://github.com/kean/Nuke/pull/1139
 - Fix `ImageProcessors/Tint` and the processors that draw a border sharing cache keys between a color outside sRGB, such as a P3 red, and the sRGB color it's clamped to – https://github.com/kean/Nuke/pull/1138
 - Fix `ImageProcessors/Resize/init(width:unit:upscale:)` and `init(height:unit:upscale:)` sharing disk cache keys with a `Resize` to a size with `9999` in the other dimension, and with the images capped at that size before 13.2.3 – https://github.com/kean/Nuke/pull/1138
+- Fix a Core Graphics error logged each time a palette PNG, a CMYK image, or an extended-range image is decompressed or processed – https://github.com/kean/Nuke/pull/1146
+- Fix `ImageProcessors/CoreImageFilter` clipping Display P3 and other wide-gamut colors to sRGB – https://github.com/kean/Nuke/pull/1146
+- Fix progressive previews being decoded on the main thread every time they're drawn – https://github.com/kean/Nuke/pull/1146
+- Fix a preview decompressed after the final image replacing it in the memory cache – https://github.com/kean/Nuke/pull/1146
+- Fix PDF pages and thumbnail previews being decompressed again – https://github.com/kean/Nuke/pull/1146
 
 ## Nuke 14.0.1
 
