@@ -171,6 +171,8 @@ public struct LazyImage<Content: View>: View {
     // MARK: Body
 
     public var body: some View {
+        // swiftlint:disable:next redundant_discardable_let - `_ =` isn't a view
+        let _ = adoptCallbacks()
         let update = Update(view: self)
         ZStack {
             let state: LazyImageState = update.memoryCacheHit.map(MemoryCacheHit.init) ?? viewModel
@@ -292,7 +294,7 @@ public struct LazyImage<Content: View>: View {
         // Unless the disappear behavior is `.cancel`, the request keeps running
         // off screen, and restarting it would discard what it has downloaded.
         let isStillLoading = viewModel.isLoading && isLoaded(update.context, pipeline: pipeline)
-        configure(pipeline: pipeline)
+        viewModel.pipeline = pipeline
         // Undo the priority lowered by the `.lowerPriority` disappear behavior.
         viewModel.priority = update.context?.request.priority
         if !isStillLoading {
@@ -302,7 +304,7 @@ public struct LazyImage<Content: View>: View {
 
     private func onChange(_ update: Update) {
         let isAlreadyLoaded = isLoaded(update.context, pipeline: update.pipeline)
-        configure(pipeline: update.pipeline)
+        viewModel.pipeline = update.pipeline
         // Before the load, which would otherwise start with the priority of
         // the previous request. If it's only the priority that changed, this
         // is all there is to do.
@@ -312,11 +314,19 @@ public struct LazyImage<Content: View>: View {
         }
     }
 
-    private func configure(pipeline: ImagePipeline) {
-        viewModel.transaction = transaction
-        viewModel.pipeline = pipeline
+    /// Gives the view model the callbacks and the transaction of this update.
+    /// A parent that rebuilds the view with new ones for the same request
+    /// changes nothing `onChange` compares, and the load that is running, or
+    /// the one `onAppear` starts, reports to them.
+    ///
+    /// Called from `body`, which runs for every cell on every render, and it
+    /// costs what three assignments do: they are plain stored properties,
+    /// which publish nothing, and the closures are already allocated.
+    private func adoptCallbacks() {
+        let viewModel = self.viewModel
         viewModel.onStart = onStart
         viewModel.onCompletion = onCompletion
+        viewModel.transaction = transaction
     }
 
     /// Returns `true` if the view model has loaded, or is loading, the given
