@@ -388,4 +388,122 @@ struct InternalCacheTests {
         // Then
         #expect(cache.value(forKey: "key") == "value")
     }
+
+    // MARK: - Releasing Values
+
+    // The list owns the entries and the map holds them unretained, so each
+    // way out of the cache has to release the value exactly once.
+
+    @Test func removedValueIsReleased() {
+        // Given
+        let cache = Cache<String, Object>(costLimit: 1000, countLimit: 100)
+        weak var released: Object?
+        do {
+            let value = Object()
+            released = value
+            cache.set(value, forKey: "key", cost: 1)
+        }
+
+        // When
+        #expect(cache.removeValue(forKey: "key") != nil)
+
+        // Then
+        #expect(released == nil)
+        #expect(cache.totalCount == 0)
+    }
+
+    @Test func evictedValueIsReleased() {
+        // Given
+        let cache = Cache<String, Object>(costLimit: 1000, countLimit: 1)
+        weak var released: Object?
+        do {
+            let value = Object()
+            released = value
+            cache.set(value, forKey: "a", cost: 1)
+        }
+
+        // When
+        cache.set(Object(), forKey: "b", cost: 1)
+
+        // Then
+        #expect(released == nil)
+        #expect(cache.value(forKey: "b") != nil)
+    }
+
+    @Test func expiredValueIsReleasedWhenRead() {
+        // Given
+        let cache = Cache<String, Object>(costLimit: 1000, countLimit: 100)
+        weak var released: Object?
+        do {
+            let value = Object()
+            released = value
+            cache.set(value, forKey: "key", cost: 1, ttl: -1)
+        }
+
+        // When
+        let value = cache.value(forKey: "key")
+
+        // Then
+        #expect(value == nil)
+        #expect(released == nil)
+        #expect(cache.totalCount == 0)
+    }
+
+    @Test func overwrittenValueIsReleased() {
+        // Given
+        let cache = Cache<String, Object>(costLimit: 1000, countLimit: 100)
+        weak var released: Object?
+        do {
+            let value = Object()
+            released = value
+            cache.set(value, forKey: "key", cost: 1)
+        }
+
+        // When
+        let newValue = Object()
+        cache.set(newValue, forKey: "key", cost: 1)
+
+        // Then
+        #expect(released == nil)
+        #expect(cache.value(forKey: "key") === newValue)
+    }
+
+    @Test func valueReplacedByOneTooCostlyToStoreIsReleased() {
+        // Given
+        let cache = Cache<String, Object>(costLimit: 1000, countLimit: 100)
+        weak var released: Object?
+        do {
+            let value = Object()
+            released = value
+            cache.set(value, forKey: "key", cost: 1)
+        }
+
+        // When
+        cache.set(Object(), forKey: "key", cost: 1000)
+
+        // Then
+        #expect(released == nil)
+        #expect(cache.totalCount == 0)
+    }
+
+    @Test func valuesAreReleasedWhenAllAreRemoved() {
+        // Given
+        let cache = Cache<String, Object>(costLimit: 1000, countLimit: 100)
+        weak var released: Object?
+        do {
+            let value = Object()
+            released = value
+            cache.set(value, forKey: "a", cost: 1)
+            cache.set(Object(), forKey: "b", cost: 1)
+        }
+
+        // When
+        cache.removeAllCachedValues()
+
+        // Then
+        #expect(released == nil)
+        #expect(cache.value(forKey: "a") == nil)
+    }
 }
+
+private final class Object: Sendable {}

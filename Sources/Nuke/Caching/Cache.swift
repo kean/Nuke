@@ -71,7 +71,9 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
     // storage would drop them too, but put `map` on the cache line that
     // contending threads write the lock word to.
     @exclusivity(unchecked) private var _totalCost = 0
-    @exclusivity(unchecked) private var map = [Key: LinkedList<Entry>.Node]()
+    // The list owns the nodes and the map holds them unretained, so that a
+    // hit reads its node without a retain and a release.
+    @exclusivity(unchecked) private var map = [Key: Unmanaged<LinkedList<Entry>.Node>]()
     private let list = LinkedList<Entry>()
     private let lock = OSAllocatedUnfairLock()
     private let memoryPressure: DispatchSourceMemoryPressure
@@ -109,23 +111,26 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
         lock.lock()
         defer { lock.unlock() }
 
-        guard let node = map[key] else {
+        guard let ref = map[key] else {
             return nil
         }
 
-        guard !node.value.isExpired else {
-            _remove(node: node)
+        // The node is borrowed: the list keeps it alive while the lock is held.
+        // Removing it takes a strong reference first.
+        guard !ref._withUnsafeGuaranteedRef({ $0.value.isExpired }) else {
+            _remove(node: ref.takeUnretainedValue())
             return nil
         }
 
         // CLOCK / second-chance: mark as referenced instead of touching the
         // linked list. Shrinks the read critical section to a single store
         // so the unfair lock is held for less time under contention.
-        if !node.value.referenced {
-            node.value.referenced = true
+        return ref._withUnsafeGuaranteedRef { node in
+            if !node.value.referenced {
+                node.value.referenced = true
+            }
+            return node.value.value
         }
-
-        return node.value.value
     }
 
     func set(_ value: Value, forKey key: Key, cost: Int = 0, ttl: TimeInterval? = nil) {
@@ -134,8 +139,8 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
 
         guard cost < _conf.entryMaxCost else {
             // The value replaces the one stored for the key even if it can't be cached.
-            if let node = map[key] {
-                _remove(node: node)
+            if let ref = map[key] {
+                _remove(node: ref.takeUnretainedValue())
             }
             return
         }
@@ -154,16 +159,17 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
         lock.lock()
         defer { lock.unlock() }
 
-        guard let node = map[key] else {
+        guard let ref = map[key] else {
             return nil
         }
+        let node = ref.takeUnretainedValue()
         _remove(node: node)
         return node.value.value
     }
 
     private func _add(_ element: Entry) -> LinkedList<Entry>.Node {
         let node: LinkedList<Entry>.Node
-        if let existingNode = map[element.key] {
+        if let existingNode = map[element.key]?.takeUnretainedValue() {
             // Reuse the node to avoid a heap allocation on overwrite.
             _totalCost -= existingNode.value.cost
             existingNode.value = element
@@ -172,15 +178,17 @@ final class Cache<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendabl
             node = existingNode
         } else {
             node = list.append(element)
-            map[element.key] = node
+            map[element.key] = Unmanaged.passUnretained(node)
         }
         _totalCost += element.cost
         return node
     }
 
+    /// - important: The caller must hold a strong reference to `node`: the
+    /// list held the last one.
     private func _remove(node: LinkedList<Entry>.Node) {
-        list.remove(node)
         map[node.value.key] = nil
+        list.remove(node)
         _totalCost -= node.value.cost
     }
 
