@@ -294,6 +294,10 @@ struct ImagePipelineResumableDownloadTests {
             $0.imageCache = nil
             $0.isProgressiveDecodingEnabled = true
             $0.progressiveDecodingInterval = 0
+            // The server sends the rest of the data at once, and the final
+            // image cancels the decompression of a preview that hasn't
+            // started yet.
+            $0.isDecompressionEnabled = false
         }
 
         // GIVEN an initial download that delivers one scan and then fails

@@ -128,9 +128,11 @@ struct ImageDecodingProtocolTests {
 
     // MARK: Decompression
 
-    @Test func onlyAFullSizeFinalImageIsMarkedForDecompression() throws {
-        // A preview is replaced within moments, and a thumbnail comes out of
-        // Image I/O already decoded, so decompressing either is wasted work.
+    @Test func fullSizeImagesAndPreviewsAreMarkedForDecompression() throws {
+        // A thumbnail comes out of Image I/O already decoded, so decompressing
+        // it is wasted work. A preview is decoded when it's drawn, and again
+        // each time, because Image I/O doesn't keep the bitmap of an image it
+        // decoded from partial data.
         let progressive = Test.data(name: "progressive", extension: "jpeg")
         var thumbnailRequest = Test.request
         thumbnailRequest.thumbnail = ImageRequest.ThumbnailOptions(maxPixelSize: 64)
@@ -140,9 +142,31 @@ struct ImageDecodingProtocolTests {
         let thumbnailContext = ImageDecodingContext(request: thumbnailRequest, data: Test.data)
         let thumbnail = try #require(ImageDecoders.Default(context: thumbnailContext)).decode(thumbnailContext)
 
+        #expect(preview.isPreview)
         #expect(ImageDecompression.isDecompressionNeeded(for: final.image) == true)
-        #expect(ImageDecompression.isDecompressionNeeded(for: preview.image) == nil)
+        #expect(ImageDecompression.isDecompressionNeeded(for: preview.image) == true)
         #expect(ImageDecompression.isDecompressionNeeded(for: thumbnail.image) == nil)
+    }
+
+    @Test func previewsMadeFromThumbnailsAreNotMarkedForDecompression() throws {
+        // Image I/O returns a thumbnail decoded, the embedded one that the
+        // thumbnail policy shows as well as the one the incremental policy
+        // falls back to while it can't read the dimensions yet.
+        let progressive = Test.data(name: "progressive", extension: "jpeg")
+        let tricky = Test.data(name: "tricky_progressive", extension: "jpeg")
+        func preview(of data: Data, policy: ImagePipeline.PreviewPolicy) throws -> ImageResponse {
+            let context = ImageDecodingContext(request: Test.request, data: data, isCompleted: false, previewPolicy: policy)
+            return try #require(ImageDecoders.Default(context: context)).decode(context)
+        }
+
+        let thumbnail = try preview(of: progressive[0..<2000], policy: .thumbnail)
+        let fallback = try preview(of: tricky[0..<7300], policy: .incremental)
+
+        for response in [thumbnail, fallback] {
+            #expect(response.container.isPreview)
+            #expect(response.image.cgImage?.utType == nil)
+            #expect(ImageDecompression.isDecompressionNeeded(for: response.image) == false)
+        }
     }
 }
 
