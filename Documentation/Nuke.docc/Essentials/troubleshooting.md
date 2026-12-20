@@ -21,7 +21,7 @@ xcrun simctl spawn booted log stream --predicate 'subsystem == "com.github.kean.
 Here is what a server that sends an error page, a missing image, and a server that can't be reached look like:
 
 ```
-ImageTask #1 · success · 78.5 ms · from network · https://example.com/a.png · 1200×800 · png · 3.7 MB in memory · 70 KB
+ImageTask #1 · success · 78.5 ms · from network · https://example.com/a.png · 1200×800 · png · 3.8 MB in memory · 70 KB
 ImageTask #2 · failure · 2.4 ms · decodingFailed · Failed to decode image data using decoder Nuke.ImageDecoders.Default. Received 60 bytes of text/html (HTTP 200) from https://example.com/b.jpg?…, starting with "<!DOCTYPE html><html><body>Sign".
 ImageTask #3 · failure · 1.1 ms · https://example.com/c.jpg · dataLoadingFailed · Failed to load image data. Underlying error: Response status code was unacceptable: 404.
 ImageTask #4 · failure · 1.5 ms · https://example.com/d.jpg?… · dataLoadingFailed · NSURLErrorDomain -1004
@@ -63,7 +63,7 @@ disk cache: none
   #8 · normal · http://example.com/slow-3.jpg?…
 ```
 
-In the debugger, where you can't `await`, `po ImagePipeline.shared.diagnostics` prints the same report: it waits up to two seconds for the pipeline actor. In a Swift task, where the actor runs, it doesn't wait, and prints what doesn't need the actor: the caches, and the limit of every queue with the ones that are suspended.
+In the debugger, where you can't `await`, `po ImagePipeline.shared.diagnostics` prints the same report when the program is stopped outside a Swift task: it waits up to two seconds for the pipeline actor. In a Swift task, which includes the debugger stopped in async code, it doesn't wait, and prints what doesn't need the actor: the caches, and the limit of every queue with the ones that are suspended.
 
 A queue at its limit with work pending means the pipeline is busy, and a task waits for a slot. A queue marked `suspended` starts nothing until ``TaskQueue/isSuspended`` is set back. A queue with free slots and a task that doesn't finish means the task is waiting on the server.
 
