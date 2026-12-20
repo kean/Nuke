@@ -691,11 +691,11 @@ struct TaskTests {
         #expect(received == [.error(.init(raw: "1"))])
     }
 
-    /// The tasks hold the dependent tasks weakly, and a dependent task that is
-    /// released without unsubscribing – which is what a finished task does –
-    /// must not receive the events of its dependency.
-    @Test func deallocatedDependentTaskIsSkipped() {
-        // Given a dependency with a dependent task and another subscriber
+    /// A dependent task that finishes drops its subscription without
+    /// unsubscribing. Its dependency holds it until its own last event, and
+    /// must not send it any events in the meantime.
+    @Test func finishedDependentTaskIsSkippedAndReleased() {
+        // Given a dependency with a finished dependent task and another subscriber
         let dependency = AsyncTask<Int, MyError>()
         var values: [Int] = []
         weak var weakDependent: SimpleTask<Int, MyError>?
@@ -703,21 +703,57 @@ struct TaskTests {
             let dependent = SimpleTask<Int, MyError>()
             weakDependent = dependent
             _ = dependency.publisher.subscribe(dependent) { value, _ in values.append(value) }
+            dependent.send(value: 0, isCompleted: true)
         }
         var received = [AsyncTask<Int, MyError>.Event]()
         _ = dependency.subscribe { received.append($0) }
-        #expect(weakDependent == nil)
+        #expect(weakDependent != nil)
 
         // When
         dependency.send(progress: TaskProgress(completed: 1, total: 2))
         dependency.send(value: 1, isCompleted: true)
 
-        // Then the remaining subscriber gets the events and nothing crashes
+        // Then the remaining subscriber gets the events, the finished task
+        // gets none, and the dependency lets go of it
         #expect(values.isEmpty)
         #expect(received == [
             .progress(TaskProgress(completed: 1, total: 2)),
             .value(1, isCompleted: true)
         ])
+        #expect(weakDependent == nil)
+    }
+
+    /// A subscriber that doesn't unsubscribe is held until the last event, and
+    /// one that unsubscribes is let go of right away.
+    @Test func subscribersAreReleasedWithTheLastEventOrOnUnsubscribe() {
+        // Given a task with two subscribers
+        let task = AsyncTask<Int, MyError>()
+        weak var weakStaying: SimpleTask<Int, MyError>?
+        weak var weakLeaving: SimpleTask<Int, MyError>?
+        var leaving: TaskSubscription?
+        do {
+            let staying = SimpleTask<Int, MyError>()
+            let leavingTask = SimpleTask<Int, MyError>()
+            weakStaying = staying
+            weakLeaving = leavingTask
+            _ = task.publisher.subscribe(staying) { _, _ in }
+            leaving = task.publisher.subscribe(leavingTask) { _, _ in }
+        }
+        #expect(weakStaying != nil)
+        #expect(weakLeaving != nil)
+
+        // When one unsubscribes
+        leaving.take()?.unsubscribe()
+
+        // Then it is released, and the other one is held
+        #expect(weakLeaving == nil)
+        #expect(weakStaying != nil)
+
+        // When the task finishes
+        task.send(value: 1, isCompleted: true)
+
+        // Then the other one is released too
+        #expect(weakStaying == nil)
     }
 
     // MARK: - TaskPool
@@ -861,8 +897,7 @@ private final class SimpleTask<T, E>: AsyncTask<T, E>, @unchecked Sendable {
     }
 }
 
-/// A subscriber that isn't an image task. The tasks hold their subscribers
-/// weakly, so the tests share one that stays alive.
+/// A subscriber that isn't an image task, shared by the tests.
 @ImagePipelineActor
 private final class Observer: ImageTaskSubscribers {
     static let shared = Observer()

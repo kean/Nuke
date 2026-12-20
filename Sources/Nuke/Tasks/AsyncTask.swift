@@ -18,10 +18,15 @@ class AsyncTask<Value: Sendable, Error: Sendable>: AsyncTaskSubscriptionDelegate
 
     private final class Subscription {
         let closure: (Event) -> Void
+        // Strong, as is the closure, which captures the subscriber too: the
+        // task lets go of both when the subscriber unsubscribes, or with the
+        // last event. A weak reference would give every subscriber a side
+        // table, which makes each retain and release of it slower.
+        //
         // The protocol and not `AnyObject`: walking the subscribers is then a
         // witness call rather than a conditional cast, which has the runtime
         // search the protocol conformance tables.
-        weak var subscriber: (any ImageTaskSubscribers)?
+        let subscriber: any ImageTaskSubscribers
         var priority: TaskPriority
 
         init(closure: @escaping (Event) -> Void, subscriber: any ImageTaskSubscribers, priority: TaskPriority) {
@@ -41,11 +46,9 @@ class AsyncTask<Value: Sendable, Error: Sendable>: AsyncTaskSubscriptionDelegate
 
     /// Returns `true` if `predicate` returns `true` for any of the subscribers.
     func containsSubscriber(where predicate: (any ImageTaskSubscribers) -> Bool) -> Bool {
-        if let subscriber = inlineSubscription?.subscriber, predicate(subscriber) { return true }
+        if let subscription = inlineSubscription, predicate(subscription.subscriber) { return true }
         if let subscriptions {
-            for entry in subscriptions {
-                if let subscriber = entry.sub.subscriber, predicate(subscriber) { return true }
-            }
+            for entry in subscriptions where predicate(entry.sub.subscriber) { return true }
         }
         return false
     }
@@ -204,6 +207,20 @@ class AsyncTask<Value: Sendable, Error: Sendable>: AsyncTaskSubscriptionDelegate
             terminate(reason: .finished)
         }
 
+        if isDisposed {
+            // The last event: the subscriptions go with it. A subscriber holds
+            // a `TaskSubscription`, which holds this task, so this breaks the
+            // cycle for the subscribers that don't unsubscribe.
+            let inlineSubscription = inlineSubscription.take()
+            let subscriptions = subscriptions.take()
+            inlineSubscription?.closure(event)
+            if let subscriptions {
+                for entry in subscriptions {
+                    entry.sub.closure(event)
+                }
+            }
+            return
+        }
         inlineSubscription?.closure(event)
         if let subscriptions {
             for entry in subscriptions {
@@ -278,8 +295,10 @@ extension AsyncTask {
         /// and error events to the given task.
         /// - note: Returns `nil` if the task is already disposed.
         func subscribe<NewValue>(_ task: AsyncTask<NewValue, Error>, onValue: @escaping (Value, Bool) -> Void) -> TaskSubscription? {
-            subscribe(priority: task.priority, subscriber: task) { [weak task] event in
-                guard let task else { return }
+            subscribe(priority: task.priority, subscriber: task) { event in
+                // A task that finished first drops its subscription rather than
+                // unsubscribing, and is held until this one finishes too.
+                guard !task.isDisposed else { return }
                 switch event {
                 case let .value(value, isCompleted):
                     onValue(value, isCompleted)
@@ -341,6 +360,9 @@ extension AsyncTask.Event: Equatable where Value: Equatable, Error: Equatable {}
 /// one owner, and ``unsubscribe()`` consumes it. Dropping one instead is
 /// deliberate – it means the task already finished and there is nothing left
 /// to cancel.
+///
+/// The task holds the subscriber strongly until the subscriber unsubscribes
+/// or the task sends its last event.
 @ImagePipelineActor
 struct TaskSubscription: ~Copyable, Sendable {
     private let task: any AsyncTaskSubscriptionDelegate
