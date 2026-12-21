@@ -170,7 +170,10 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
             return
         }
         let start: ContinuousClock.Instant? = diagnostics != nil ? .now : nil
-        if let key = pipeline.cache.storeCachedImageInMemoryCache(response.container, for: request), let start {
+        // A load that isn't coalesced with the one that stored the final image,
+        // such as a reload, would otherwise leave its preview in its place if
+        // it's cancelled or fails.
+        if let key = pipeline.cache.storeCachedImageInMemoryCache(response.container, for: request, isKeepingFinalImage: true), let start {
             diagnostics?.recordStage(.memoryStore, from: start) {
                 $0.cacheKey = pipeline.cache.makeImageCacheKeyDigest(for: key, request: request)
                 if response.isPreview {
