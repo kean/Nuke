@@ -571,6 +571,31 @@ struct ResumableDataStorageTests {
         // Then
         #expect(storage.removeResumableData(for: request, pipeline: pipeline)?.validator == "v2")
     }
+
+    /// The docs: "1% of physical memory, capped at 32 MB."
+    @Test func defaultCostLimitIsOnePercentOfPhysicalMemoryCappedAt32MB() {
+        let cap = 32 * 1024 * 1024
+        let onePercent = Int(Double(ProcessInfo.processInfo.physicalMemory) * 0.01)
+        let limit = ResumableDataStorage.defaultCostLimit
+
+        #expect(limit > 0)
+        #expect(limit <= cap)
+        #expect(limit == min(onePercent, cap))
+    }
+
+    @Test(.enabled(if: Int(0.1 * Double(Int(Double(ProcessInfo.processInfo.physicalMemory) * 0.01))) > Int(0.1 * Double(32 * 1024 * 1024))))
+    func storageEnforcesThe32MBDefaultCostLimit() {
+        let capEntryMaxCost = Int(0.1 * Double(32 * 1024 * 1024))
+
+        // Given a registered storage whose default Cache.entryCostLimit is 0.1
+        storage.register(pipeline.id)
+
+        // When storing an entry at the 32 MB cap's per-entry limit
+        storage.storeResumableData(_makeResumableData(count: capEntryMaxCost), for: request, pipeline: pipeline)
+
+        // Then it is rejected because cost == entryMaxCost
+        #expect(storage.removeResumableData(for: request, pipeline: pipeline) == nil)
+    }
 }
 
 private let _data = Data(count: 1000)
