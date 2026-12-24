@@ -103,6 +103,8 @@ let thumbnail = pipeline.imageTask(with: ImageRequest(url: url, processors: [
 
 The pipeline will load the data only once, resize the image once and blur it also only once. There is no duplicated work done. When you request an image, the pipeline creates a dependency graph of tasks needed to deliver the final images and reuses the ones that it can.
 
+Requests for the same URL are coalesced even if their headers, HTTP method, or body differ, and they share a cache entry too. If the image depends on them, such as an avatar of the user in the `Authorization` header, give each request its own ``ImageRequest/imageID``. Requests with different IDs share neither.
+
 > Note: Coalescing is controlled by ``ImagePipeline/Configuration-swift.struct/isTaskCoalescingEnabled``. It can be disabled if you need requests with the same URL to be treated as independent tasks.
 
 ## Progressive Decoding

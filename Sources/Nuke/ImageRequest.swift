@@ -93,6 +93,12 @@ public struct ImageRequest: CustomStringConvertible, Sendable, ExpressibleByStri
     /// By default, returns the absolute URL string for URL-based requests, or
     /// the custom ID for async data requests.
     ///
+    /// Requests with different identifiers never share a download or a cache
+    /// entry, even if they have the same URL. The headers, the HTTP method, and
+    /// the body are not a part of the identifier: if the image depends on them,
+    /// such as an avatar of the user in the `Authorization` header, set an
+    /// identifier that does too.
+    ///
     /// Set this to override the default identifier, for example, to strip
     /// transient query parameters from the cache key:
     ///
@@ -515,6 +521,10 @@ public struct ImageRequest: CustomStringConvertible, Sendable, ExpressibleByStri
     /// user-supplied ``imageID`` override. Used for data-loading task keys
     /// where the actual URL determines what gets fetched.
     var originalImageID: String? { ref.originalImageID }
+
+    /// The user-supplied ``imageID`` override, or `nil` when the request uses
+    /// the default.
+    var customImageID: String? { ref.customImageID }
 
     /// Returns `true` if both requests share the same storage, which makes them
     /// equal. `false` doesn't mean they are different.
