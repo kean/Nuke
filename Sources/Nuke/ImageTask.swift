@@ -338,7 +338,11 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     /// Gets called when the associated task sends a new event.
     @ImagePipelineActor func _process(_ event: AsyncTask<ImageResponse, ImagePipeline.Error>.Event) {
         switch event {
-        case let .value(response, isCompleted):
+        case .value(var response, let isCompleted):
+            // The response is made for the request that started the work,
+            // which may be another task's, or this one without the processors
+            // that ran after it.
+            response.request = request
             if isCompleted {
                 _finish(.success(response))
             } else {
