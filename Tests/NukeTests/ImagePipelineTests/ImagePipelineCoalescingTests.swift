@@ -157,6 +157,137 @@ struct ImagePipelineCoalescingTests {
         #expect(dataLoader.createdTaskCount == 1)
     }
 
+    @Test func requestsWithDifferentImageIDsDontShareWork() async throws {
+        // Given requests for one URL that the app caches under different IDs
+        let imageCache = ImageCache()
+        let dataCache = MockDataCache()
+        let pipeline = pipeline.reconfigured {
+            $0.imageCache = imageCache
+            $0.dataCache = dataCache
+        }
+        let requestA = makeRequest(imageID: "a")
+        let requestB = makeRequest(imageID: "b")
+
+        // When
+        let (taskA, taskB) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
+            (pipeline.imageTask(with: requestA), pipeline.imageTask(with: requestB))
+        }
+        _ = try await taskA.response
+        let responseB = try await taskB.response
+
+        // Then each one is loaded and stored under its own ID
+        #expect(dataLoader.createdTaskCount == 2)
+        #expect(responseB.request.imageID == "b")
+        #expect(pipeline.cache[requestA] != nil)
+        #expect(pipeline.cache[requestB] != nil)
+        #expect(Set(dataCache.store.keys) == ["a", "b"])
+    }
+
+    @Test func memoryCacheHitIsNotHeldByDownloadForAnotherImageID() async throws {
+        // Given B's image is in the memory cache
+        let imageCache = ImageCache()
+        let pipeline = pipeline.reconfigured { $0.imageCache = imageCache }
+        let requestA = makeRequest(imageID: "a")
+        let requestB = makeRequest(imageID: "b")
+        pipeline.cache[requestB] = Test.container
+
+        // When A's download is held, and B is requested
+        let taskA = await startSuspended(for: pipeline, count: 1) {
+            pipeline.imageTask(with: requestA)
+        }
+        let taskB = pipeline.imageTask(with: requestB)
+        let finished = TestExpectation()
+        Task {
+            _ = try? await taskB.response
+            finished.fulfill()
+        }
+        await finished.wait(timeout: .seconds(10))
+
+        // Then B is served from the memory cache without waiting for A
+        dataLoader.isSuspended = false
+        #expect(try await taskB.response.cacheType == .memory)
+        _ = try await taskA.response
+    }
+
+    @Test func requestsWithDifferentHeadersAndImageIDsAreLoadedWithTheirOwnHeaders() async throws {
+        // Given requests for one URL that returns an image per user
+        @Sendable func makeRequest(user: String) -> ImageRequest {
+            var urlRequest = URLRequest(url: Test.url)
+            urlRequest.setValue("Bearer \(user)", forHTTPHeaderField: "Authorization")
+            return ImageRequest(urlRequest: urlRequest).with { $0.imageID = "avatar-\(user)" }
+        }
+
+        // When
+        let (taskA, taskB) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
+            (pipeline.imageTask(with: makeRequest(user: "alice")), pipeline.imageTask(with: makeRequest(user: "bob")))
+        }
+        _ = try await taskA.response
+        _ = try await taskB.response
+
+        // Then
+        #expect(dataLoader.createdTaskCount == 2)
+    }
+
+    @Test func pagesOfOneDocumentAreDecodedSeparately() async throws {
+        // Given a decoder that reads the page from the request, as in the docs
+        let pages = LockedArray<Int>()
+        let pipeline = pipeline.reconfigured {
+            $0.makeImageDecoder = { context in
+                if let page = context.request.userInfo["pageIndex"] as? Int {
+                    pages.append(page)
+                }
+                return ImageDecoders.Default(context: context)
+            }
+        }
+        @Sendable func makeRequest(page: Int) -> ImageRequest {
+            Test.request.with {
+                $0.userInfo["pageIndex"] = page
+                $0.imageID = "document#page=\(page)"
+            }
+        }
+
+        // When
+        let (task1, task2) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
+            (pipeline.imageTask(with: makeRequest(page: 1)), pipeline.imageTask(with: makeRequest(page: 2)))
+        }
+        _ = try await task1.response
+        _ = try await task2.response
+
+        // Then
+        #expect(Set(pages.values) == [1, 2])
+    }
+
+    @Test func imageIDEqualToTheURLSharesDownloadWithTheDefaultOne() async throws {
+        // When
+        let request = makeRequest(imageID: Test.url.absoluteString)
+        let (task1, task2) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
+            (pipeline.imageTask(with: Test.request), pipeline.imageTask(with: request))
+        }
+        _ = try await task1.response
+        _ = try await task2.response
+
+        // Then
+        #expect(dataLoader.createdTaskCount == 1)
+    }
+
+    @Test func coalescedTasksReportTheirOwnRequests() async throws {
+        // Given requests that differ only in what doesn't affect loading
+        let request1 = makeRequest(label: "first")
+        let request2 = makeRequest(label: "second")
+
+        // When
+        let (task1, task2) = await withSuspendedDataLoading(for: pipeline, expectedCount: 2) {
+            (pipeline.imageTask(with: request1), pipeline.imageTask(with: request2))
+        }
+        let response1 = try await task1.response
+        let response2 = try await task2.response
+
+        // Then they share the work, and each response has its task's request
+        #expect(dataLoader.createdTaskCount == 1)
+        #expect(response1.request.label == "first")
+        #expect(response2.request.label == "second")
+    }
+
     @Test func disablingDeduplication() async throws {
         // Given
         let pipeline = ImagePipeline {
@@ -510,5 +641,12 @@ struct ImagePipelineCoalescingTests {
         #expect(errorCount == 2)
         // Only one network request was made (coalesced)
         #expect(dataLoader.createdTaskCount == 1)
+    }
+
+    private func makeRequest(imageID: String? = nil, label: String? = nil) -> ImageRequest {
+        var request = Test.request
+        if let imageID { request.imageID = imageID }
+        request.label = label
+        return request
     }
 }

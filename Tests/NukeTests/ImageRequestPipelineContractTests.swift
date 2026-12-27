@@ -186,10 +186,6 @@ struct ImageRequestPipelineContractTests {
 
     /// The response carries the request that produced it, including the
     /// metadata that doesn't affect loading.
-    ///
-    /// - note: The request has no processors: a processed image loaded from
-    /// the network carries the request without them – reported as a suspected
-    /// bug.
     @Test func responseCarriesRequestItWasCreatedFor() async throws {
         // Given
         var request = ImageRequest(url: Test.url, priority: .high)
@@ -204,6 +200,18 @@ struct ImageRequestPipelineContractTests {
         #expect(response.request.imageID == "custom-id")
         #expect(response.request.priority == .high)
         #expect(response.request.label == "feed")
+    }
+
+    @Test func processedImageCarriesRequestWithProcessors() async throws {
+        // Given
+        let request = ImageRequest(url: Test.url, processors: [MockImageProcessor(id: "p1")])
+
+        // When
+        let response = try await pipeline.imageTask(with: request).response
+
+        // Then
+        #expect(response.cacheType == nil)
+        #expect(response.request.processors.map(\.identifier) == ["p1"])
     }
 
     @Test func memoryCacheHitCarriesRequestWithProcessors() async throws {

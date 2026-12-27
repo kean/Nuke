@@ -120,11 +120,16 @@ struct TaskFetchOriginalDataKey: Hashable {
     // the image IDs.
     private let _hashValue: Int
     private let imageID: String?
+    // A custom ID says that it's a different image, even with the same URL: the
+    // data is stored under it, and a decoder can read it. `nil` for the default.
+    private let customImageID: String?
     private let cachePolicy: URLRequest.CachePolicy
     private let flags: Flags
 
     init(_ request: borrowing ImageRequest) {
         self.imageID = request.originalImageID
+        let customImageID = request.customImageID
+        self.customImageID = customImageID == imageID ? nil : customImageID
         var flags: Flags = []
         if request.options.contains(.skipDataLoadingQueue) {
             flags.insert(.skipsDataLoadingQueue)
@@ -148,6 +153,7 @@ struct TaskFetchOriginalDataKey: Hashable {
 
         var hasher = Hasher()
         hasher.combine(imageID)
+        hasher.combine(self.customImageID)
         hasher.combine(cachePolicy)
         hasher.combine(flags)
         self._hashValue = hasher.finalize()
