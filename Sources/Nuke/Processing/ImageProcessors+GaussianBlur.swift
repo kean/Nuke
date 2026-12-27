@@ -79,9 +79,10 @@ private extension CGImage {
             }
             return (input, output)
         }
-        let rgbColorSpace = colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
         // Core Graphics rejects some RGB spaces at 8 bits per component, e.g.
-        // the extended-range ones, so fall back to device RGB for those.
+        // the extended-range ones, and logs each refusal, so those go straight
+        // to device RGB.
+        let rgbColorSpace = colorSpace.flatMap { $0.model == .rgb && $0.isBitmapContextDestination ? $0 : nil }
         guard let (inputCtx, outputCtx) = rgbColorSpace.flatMap(makeContexts) ?? makeContexts(CGColorSpaceCreateDeviceRGB()) else {
             return nil
         }
