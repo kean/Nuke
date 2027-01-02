@@ -246,7 +246,12 @@ public final class TaskQueue: Sendable {
         private(set) var isCancelled = false
         fileprivate var task: Task<Void, Never>?
         fileprivate var isRunningAsLowPriority = false
-        fileprivate weak var node: LinkedList<TaskQueue.Operation>.Node?
+        // Unowned rather than weak, which would give each node a side table:
+        // the bucket owns the node, and the queue clears this when it takes
+        // the node out. Only the queue reads it, through `queue`, so a node
+        // freed with its queue is never read. A strong reference would leak
+        // the operations still pending in a queue that is freed.
+        fileprivate unowned var node: LinkedList<TaskQueue.Operation>.Node?
         private weak var queue: TaskQueue?
 
         // Test hooks.

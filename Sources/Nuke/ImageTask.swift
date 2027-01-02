@@ -267,7 +267,10 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     @ImagePipelineActor var _isFinished = false
     @ImagePipelineActor var _subscription: TaskSubscription?
     @ImagePipelineActor var _diagnostics: ImagePipeline.Diagnostics.TaskRecord?
-    @ImagePipelineActor weak var _node: LinkedList<ImageTask>.Node?
+    // Unowned rather than weak: the pipeline's task list owns the node, and
+    // `removeTask` clears this when it takes the node out. A weak reference
+    // would give each node a side table.
+    @ImagePipelineActor unowned var _node: LinkedList<ImageTask>.Node?
 
     init(taskID: UInt64, request: ImageRequest, isDataTask: Bool, isPrefetch: Bool = false, pipeline: ImagePipeline, onEvent: (@Sendable (Event, ImageTask) -> Void)?, createdAt: TimeInterval? = nil) {
         self.taskID = taskID

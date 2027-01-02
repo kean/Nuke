@@ -54,15 +54,15 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
     private func fetchImage() {
         if let processor = request.processors.last {
             let request = request.withProcessors(request.processors.dropLast())
-            dependency = pipeline.makeTaskLoadImage(for: request, isRecorded: diagnostics != nil).subscribe(self) { [weak self] in
-                self?.process($0, isCompleted: $1, processor: processor)
+            dependency = pipeline.makeTaskLoadImage(for: request, isRecorded: diagnostics != nil).subscribe(self) {
+                self.process($0, isCompleted: $1, processor: processor)
             }
         } else {
             guard !request.options.contains(.returnCacheDataDontLoad) else {
                 return send(error: .dataMissingInCache)
             }
-            dependency = pipeline.makeTaskFetchOriginalImage(for: request, isRecorded: diagnostics != nil).subscribe(self) { [weak self] in
-                self?.didReceiveImageResponse($0, isCompleted: $1)
+            dependency = pipeline.makeTaskFetchOriginalImage(for: request, isRecorded: diagnostics != nil).subscribe(self) {
+                self.didReceiveImageResponse($0, isCompleted: $1)
             }
         }
     }

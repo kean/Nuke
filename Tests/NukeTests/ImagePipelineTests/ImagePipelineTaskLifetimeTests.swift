@@ -247,6 +247,66 @@ struct ImagePipelineTaskLifetimeTests {
         #expect(dataLoader.isCancelled)
     }
 
+    enum Ending: CaseIterable, Sendable {
+        case success, loadFailure, processingFailure, someCancelled, progressive, dataTask, invalidated
+    }
+
+    /// A job holds its subscribers until they unsubscribe or it sends its last
+    /// event, and holds the pipeline strongly. So a job that a subscriber and
+    /// it keep alive keeps the pipeline alive too. The processed request
+    /// subscribes to the job of the original one.
+    @Test(arguments: Ending.allCases)
+    func nothingIsLeftBehind(after ending: Ending) async throws {
+        weak var weakPipeline: ImagePipeline?
+        do {
+            let dataLoader = MockDataLoader()
+            let pipeline = ImagePipeline {
+                $0.dataLoader = dataLoader
+                $0.imageCache = nil
+                $0.isProgressiveDecodingEnabled = ending == .progressive
+            }
+            weakPipeline = pipeline
+            let processed = ImageRequest(url: Test.url, processors: [MockImageProcessor(id: "1")])
+            switch ending {
+            case .success:
+                let tasks = [pipeline.imageTask(with: Test.request), pipeline.imageTask(with: processed)]
+                for task in tasks { _ = try await task.response }
+            case .loadFailure:
+                dataLoader.results[Test.url] = .failure(NSError(domain: "test", code: 1))
+                let tasks = [pipeline.imageTask(with: Test.request), pipeline.imageTask(with: processed)]
+                for task in tasks { _ = try? await task.response }
+            case .processingFailure:
+                let failing = ImageRequest(url: Test.url, processors: [MockFailingProcessor()])
+                let tasks = [pipeline.imageTask(with: Test.request), pipeline.imageTask(with: failing)]
+                for task in tasks { _ = try? await task.response }
+            case .someCancelled:
+                dataLoader.isSuspended = true
+                let cancelled = pipeline.imageTask(with: Test.request)
+                let kept = pipeline.imageTask(with: processed)
+                await waitUntil { dataLoader.createdTaskCount == 1 }
+                cancelled.cancel()
+                dataLoader.isSuspended = false
+                _ = try await kept.response
+            case .progressive:
+                let data = Test.data(name: "progressive", extension: "jpeg")
+                dataLoader.results[Test.url] = .success((data, URLResponse(url: Test.url, mimeType: "image/jpeg", expectedContentLength: data.count, textEncodingName: nil)))
+                let tasks = [pipeline.imageTask(with: Test.request), pipeline.imageTask(with: processed)]
+                for task in tasks { _ = try await task.response }
+            case .dataTask:
+                let task = pipeline.imageTask(with: Test.request)
+                _ = try await pipeline.data(for: Test.request)
+                _ = try await task.response
+            case .invalidated:
+                dataLoader.isSuspended = true
+                let tasks = [pipeline.imageTask(with: Test.request), pipeline.imageTask(with: processed)]
+                await waitUntil { dataLoader.createdTaskCount == 1 }
+                pipeline.invalidate()
+                for task in tasks { _ = try? await task.response }
+            }
+        }
+        await waitUntil { weakPipeline == nil }
+    }
+
     // MARK: - Events
 
     @Test func startedEventIsDeliveredBeforeFinishedOnMemoryCacheHit() async throws {
