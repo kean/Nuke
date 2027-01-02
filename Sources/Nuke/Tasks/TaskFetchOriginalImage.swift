@@ -67,8 +67,8 @@ final class TaskFetchOriginalImage: AsyncPipelineTask<ImageResponse> {
             return
         }
 
-        decode(context, decoder: decoder) { [weak self] in
-            self?.didFinishDecoding(context: context, result: $0)
+        decode(context, decoder: decoder) {
+            self.didFinishDecoding(context: context, result: $0)
         }
     }
 

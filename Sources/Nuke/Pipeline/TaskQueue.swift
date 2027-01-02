@@ -15,6 +15,9 @@ public final class TaskQueue: Sendable {
     var runningCount = 0
     var pendingCount = 0
     private var runningLowPriorityCount = 0
+    /// A bit per non-empty bucket, so that finding the next operation doesn't
+    /// retain and release each bucket it looks into.
+    private var nonEmptyBuckets: UInt = 0
     private let buckets = (0..<TaskPriority.allCases.count).map { _ in LinkedList<TaskQueue.Operation>() }
 
     /// Controls whether the queue drains pending work.
@@ -129,6 +132,7 @@ public final class TaskQueue: Sendable {
 
     private func enqueue(_ operation: TaskQueue.Operation) {
         operation.node = buckets[operation.priority.rawValue].append(operation)
+        nonEmptyBuckets |= 1 << operation.priority.rawValue
         pendingCount += 1
         onEvent?(.enqueued(operation))
         drain()
@@ -149,15 +153,21 @@ public final class TaskQueue: Sendable {
 
     private func dequeueHighestPriority(isLowPriorityAllowed: Bool) -> TaskQueue.Operation? {
         let lowest = isLowPriorityAllowed ? 0 : TaskPriority.normal.rawValue
-        for i in stride(from: buckets.count - 1, through: lowest, by: -1) {
-            if let node = buckets[i].first {
-                buckets[i].remove(node)
-                node.value.node = nil
-                pendingCount -= 1
-                return node.value
-            }
-        }
-        return nil
+        let candidates = (nonEmptyBuckets >> lowest) << lowest
+        guard candidates != 0 else { return nil }
+        let index = UInt.bitWidth - 1 - candidates.leadingZeroBitCount
+        let bucket = buckets[index]
+        guard let node = bucket.first else { return nil }
+        remove(node, from: bucket, at: index)
+        let operation = node.value
+        operation.node = nil
+        pendingCount -= 1
+        return operation
+    }
+
+    private func remove(_ node: LinkedList<TaskQueue.Operation>.Node, from bucket: LinkedList<TaskQueue.Operation>, at index: Int) {
+        bucket.remove(node)
+        if bucket.isEmpty { nonEmptyBuckets &= ~(1 << index) }
     }
 
     private func execute(_ operation: TaskQueue.Operation) {
@@ -202,7 +212,8 @@ public final class TaskQueue: Sendable {
             }
             return
         }
-        buckets[oldPriority.rawValue].remove(node)
+        remove(node, from: buckets[oldPriority.rawValue], at: oldPriority.rawValue)
+        nonEmptyBuckets |= 1 << operation.priority.rawValue
         if operation.priority < oldPriority {
             buckets[operation.priority.rawValue].prepend(node)
         } else {
@@ -217,7 +228,7 @@ public final class TaskQueue: Sendable {
 
     fileprivate func operationCancelled(_ operation: TaskQueue.Operation) {
         guard let node = operation.node else { return }
-        buckets[operation.priority.rawValue].remove(node)
+        remove(node, from: buckets[operation.priority.rawValue], at: operation.priority.rawValue)
         operation.node = nil
         pendingCount -= 1
         onEvent?(.cancelled(operation))

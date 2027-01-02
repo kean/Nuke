@@ -474,6 +474,8 @@ extension AsyncPipelineTask where Value == (Data, URLResponse?) {
     /// Returns a request that doesn't contain any information non-related
     /// to data loading.
     private func makeSanitizedRequest() -> ImageRequest {
+        // Changing the request copies its storage, and most have nothing to drop.
+        guard !request.processors.isEmpty || request.thumbnail != nil else { return request }
         var request = request
         request.processors = []
         request.thumbnail = nil

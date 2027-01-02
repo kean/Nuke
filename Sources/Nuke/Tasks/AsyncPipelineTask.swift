@@ -54,11 +54,15 @@ extension AsyncPipelineTask {
     /// The operation is stored in ``AsyncTask/operation`` – it also serves as a
     /// back-pressure flag for the progressive decoding – and is cleared before
     /// the completion is called, so the callers never see a stale handle.
+    ///
+    /// The operation holds the task, so a task cancelled while its data is being
+    /// decoded lives until the decoder returns. The completion isn't called then:
+    /// a failed decode of the cached data would start a download.
     func decode(_ context: ImageDecodingContext, decoder: any ImageDecoding, _ completion: @escaping @ImagePipelineActor (Result<ImageResponse, ImagePipeline.Error>) -> Void) {
         if let decoder = decoder as? any AsyncImageDecoding {
             let stage = diagnostics?.beginStage(.decode, queued: true)
-            operation = pipeline.configuration.imageDecodingQueue.add(priority: priority) { [weak self] in
-                self?.diagnostics?.startStage(stage)
+            operation = pipeline.configuration.imageDecodingQueue.add(priority: priority) {
+                self.diagnostics?.startStage(stage)
                 let start: ContinuousClock.Instant? = stage != nil ? .now : nil
                 let result: Result<ImageResponse, ImagePipeline.Error>
                 do {
@@ -66,8 +70,9 @@ extension AsyncPipelineTask {
                 } catch {
                     result = .failure(.decodingFailed(decoder: decoder, context: context, error: error))
                 }
-                self?.operation = nil
-                self?.diagnostics?.endDecodeStage(stage, result: result, decoder: decoder, context: context, workDuration: start.map { (ContinuousClock.now - $0).timeInterval })
+                guard !self.isDisposed else { return }
+                self.operation = nil
+                self.diagnostics?.endDecodeStage(stage, result: result, decoder: decoder, context: context, workDuration: start.map { (ContinuousClock.now - $0).timeInterval })
                 completion(result)
             }
             return
@@ -81,11 +86,12 @@ extension AsyncPipelineTask {
             return (result, start.map { (ContinuousClock.now - $0).timeInterval })
         }
         let stage = diagnostics?.beginStage(.decode, queued: true)
-        operation = pipeline.configuration.imageDecodingQueue.add(priority: priority) { [weak self] in
-            self?.diagnostics?.startStage(stage)
+        operation = pipeline.configuration.imageDecodingQueue.add(priority: priority) {
+            self.diagnostics?.startStage(stage)
             let (result, workDuration) = await performInBackground(decode)
-            self?.operation = nil
-            self?.diagnostics?.endDecodeStage(stage, result: result, decoder: decoder, context: context, workDuration: workDuration)
+            guard !self.isDisposed else { return }
+            self.operation = nil
+            self.diagnostics?.endDecodeStage(stage, result: result, decoder: decoder, context: context, workDuration: workDuration)
             completion(result)
         }
     }
