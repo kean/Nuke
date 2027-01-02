@@ -122,6 +122,7 @@ public final class DataCache: DataCaching, Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     private let filenameGenerator: FilenameGenerator
+    private let directoryPath: String
     private let onSweepCompleted: (@Sendable () -> Void)?
 
     /// The serial queue that all of the disk I/O runs on.
@@ -211,6 +212,7 @@ public final class DataCache: DataCaching, Sendable {
         onSweepCompleted: (@Sendable () -> Void)?
     ) throws {
         self.path = path
+        self.directoryPath = path.path
         self.filenameGenerator = filenameGenerator
         self.onSweepCompleted = onSweepCompleted
         if let sweepInterval { // Testing only
@@ -246,7 +248,7 @@ public final class DataCache: DataCaching, Sendable {
                 return nil
             }
         }
-        guard let url = url(for: key), let data = try? Data(contentsOf: url) else {
+        guard let path = filePath(for: key), let data = readFile(atPath: path) else {
             return nil
         }
         touchAccessDate(for: key)
@@ -268,10 +270,44 @@ public final class DataCache: DataCaching, Sendable {
                 return false
             }
         }
-        guard let url = url(for: key) else {
+        guard let path = filePath(for: key) else {
             return false
         }
-        return FileManager.default.fileExists(atPath: url.path)
+        return access(path, F_OK) == 0
+    }
+
+    /// The path as a string. A lookup that finds nothing is part of every first
+    /// load, and building a `URL` for it costs several times what hashing the
+    /// key does.
+    private func filePath(for key: String) -> String? {
+        validFilename(for: key).map { directoryPath + "/" + $0 }
+    }
+
+    /// Returns `nil` if there is no file. `Data(contentsOf:)` would also create
+    /// an error to say so.
+    private func readFile(atPath path: String) -> Data? {
+        let file = open(path, O_RDONLY | O_CLOEXEC)
+        guard file >= 0 else { return nil }
+        defer { close(file) }
+        // `lseek` rather than `fstat`, which needs a reason in the privacy manifest.
+        let size = Int(lseek(file, 0, SEEK_END))
+        // One byte more than the size, so that the loop ends with a read that
+        // returns nothing. It also makes an attempt to read a directory fail.
+        guard size >= 0, size < Int.max, let buffer = malloc(size + 1) else { return nil }
+        var count = 0
+        while count <= size {
+            let result = pread(file, buffer + count, size + 1 - count, off_t(count))
+            if result == 0 {
+                return Data(bytesNoCopy: buffer, count: count, deallocator: .free)
+            }
+            if result > 0 {
+                count += result
+            } else if errno != EINTR {
+                break
+            }
+        }
+        free(buffer)
+        return nil
     }
 
     /// Refreshes the access date that the LRU sweep ranks the entries by.
@@ -354,9 +390,13 @@ public final class DataCache: DataCaching, Sendable {
     /// Returns `url` for the given cache key, or `nil` if there is no
     /// filename for it.
     public func url(for key: String) -> URL? {
-        guard let filename = self.filename(for: key),
+        validFilename(for: key).map { path.appendingPathComponent($0, isDirectory: false) }
+    }
+
+    private func validFilename(for key: String) -> String? {
+        guard let filename = filename(for: key),
               !filename.isEmpty, filename != ".", filename != ".." else { return nil }
-        return self.path.appendingPathComponent(filename, isDirectory: false)
+        return filename
     }
 
     // MARK: Flush Changes

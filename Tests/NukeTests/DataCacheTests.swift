@@ -342,6 +342,56 @@ final class DataCacheTests {
         #expect(data == blob)
     }
 
+    @Test(arguments: [1, 16 * 1024, 3_000_000])
+    func dataIsReadBackUnchanged(count: Int) async throws {
+        // GIVEN data on disk, and nothing staged to return instead
+        let data = Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        cache["key"] = data
+        await cache.flush()
+        #expect(cache.stagedSize == 0)
+
+        // WHEN/THEN
+        #expect(cache.cachedData(for: "key") == data)
+    }
+
+    @Test func emptyFileIsReadAsEmptyData() throws {
+        try Data().write(to: #require(cache.url(for: "key")))
+
+        #expect(cache.cachedData(for: "key") == Data())
+        #expect(cache.containsData(for: "key"))
+    }
+
+    @Test func missingFileIsNotFound() {
+        #expect(cache.cachedData(for: "key") == nil)
+        #expect(!cache.containsData(for: "key"))
+    }
+
+    @Test func directoryIsNotReadAsData() throws {
+        try FileManager.default.createDirectory(at: #require(cache.url(for: "key")), withIntermediateDirectories: false)
+
+        #expect(cache.cachedData(for: "key") == nil)
+    }
+
+    /// The lookups build the path themselves, and the writes go through `url(for:)`.
+    @Test func dataIsFoundWhenThePathHasSpecialCharacters() async throws {
+        // GIVEN
+        let root = makeUniqueDirectoryURL()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = try DataCache(
+            path: root.appendingPathComponent("a b%20#?é", isDirectory: true),
+            filenameGenerator: { $0 }
+        )
+        let key = "image 1%2F#?é.jpg"
+
+        // WHEN
+        cache[key] = blob
+        await cache.flush()
+
+        // THEN
+        #expect(cache.cachedData(for: key) == blob)
+        #expect(cache.containsData(for: key))
+    }
+
     @Test func readingDataUpdatesTheAccessDate() async throws {
         // GIVEN an entry with a stale access date
         cache["key"] = blob
