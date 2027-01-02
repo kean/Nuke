@@ -26,6 +26,7 @@
 
 - Fix requests for the same URL with a different `ImageRequest/imageID` sharing one download and getting the same image, such as another page of a PDF or another user's avatar – https://github.com/kean/Nuke/pull/1131
 - Fix `ImageResponse/request` missing the processors of a processed image, or being another request that shared the download – https://github.com/kean/Nuke/pull/1131
+- Fix truncated images and data, also stored in the disk cache, with a custom `DataLoading` that completes from a thread with a higher QoS than the one it sends the data from by @mvanhorn in https://github.com/kean/Nuke/pull/1126, simplified in https://github.com/kean/Nuke/pull/1160
 
 ## Nuke 14.0.2
 
