@@ -28,7 +28,7 @@ final class TaskLoadData: AsyncPipelineTask<ImageResponse> {
         guard !request.options.contains(.returnCacheDataDontLoad) else {
             return send(error: .dataMissingInCache)
         }
-        let request = request.withProcessors([])
+        let request = request.processors.isEmpty ? request : request.withProcessors([])
         dependency = pipeline.makeTaskFetchOriginalData(for: request, isRecorded: diagnostics != nil).subscribe(self) {
             self.didReceiveData($0.0, urlResponse: $0.1, isCompleted: $1)
         }

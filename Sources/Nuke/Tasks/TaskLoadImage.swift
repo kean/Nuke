@@ -36,8 +36,8 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
         guard let decoder = pipeline.delegate.imageDecoder(for: context, pipeline: pipeline) else {
             return didFinishDecoding(with: nil, isFromOwnDiskEntry: isOwnEntry)
         }
-        decode(context, decoder: decoder) { [weak self] in
-            self?.didFinishDecoding(with: try? $0.get(), isFromOwnDiskEntry: isOwnEntry)
+        decode(context, decoder: decoder) {
+            self.didFinishDecoding(with: try? $0.get(), isFromOwnDiskEntry: isOwnEntry)
         }
     }
 
@@ -79,8 +79,7 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
         let context = ImageProcessingContext(request: request, response: response, isCompleted: isCompleted)
         let stage = diagnostics?.beginStage(.process, queued: true)
         let isRecording = stage != nil
-        operation = pipeline.configuration.imageProcessingQueue.add(priority: priority) { [weak self] in
-            guard let self else { return }
+        operation = pipeline.configuration.imageProcessingQueue.add(priority: priority) {
             self.diagnostics?.startStage(stage)
             let (result, workDuration) = await performInBackground { () -> (Result<ImageResponse, ImagePipeline.Error>, TimeInterval?) in
                 let start: ContinuousClock.Instant? = isRecording ? .now : nil
@@ -93,6 +92,7 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
                 }
                 return (result, start.map { (ContinuousClock.now - $0).timeInterval })
             }
+            guard !self.isDisposed else { return }
             if !Task.isCancelled { // A superseded preview leaves the final operation's handle alone
                 self.operation = nil
             }
@@ -133,14 +133,14 @@ final class TaskLoadImage: AsyncPipelineTask<ImageResponse> {
         }
         let stage = diagnostics?.beginStage(.decompress, queued: true)
         let isRecording = stage != nil
-        operation = pipeline.configuration.imageDecompressingQueue.add(priority: priority) { [weak self] in
-            guard let self else { return }
+        operation = pipeline.configuration.imageDecompressingQueue.add(priority: priority) {
             self.diagnostics?.startStage(stage)
             let (response, workDuration) = await performInBackground { () -> (ImageResponse, TimeInterval?) in
                 let start: ContinuousClock.Instant? = isRecording ? .now : nil
                 let response = self.pipeline.delegate.decompress(response: response, request: self.request, pipeline: self.pipeline)
                 return (response, start.map { (ContinuousClock.now - $0).timeInterval })
             }
+            guard !self.isDisposed else { return }
             self.operation = nil
             self.diagnostics?.endStage(stage) {
                 $0.isProgressive = !isCompleted
