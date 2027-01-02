@@ -86,6 +86,34 @@ struct ImagePipelineLoadImageTaskTests {
         #expect(dataLoader.createdTaskCount == 0)
     }
 
+    /// The decoding operation holds the job, and the job holds the pipeline, so
+    /// both outlive the cancellation, but only until the decoder returns.
+    @Test func cancelledTaskReleasesThePipelineWhenTheDecodeReturns() async throws {
+        // GIVEN
+        let decoder = GatedFailingDecoder()
+        dataCache.store[Test.url.absoluteString] = Test.data
+        weak var weakPipeline: ImagePipeline?
+
+        // WHEN the task is cancelled while the cached data is being decoded
+        do {
+            let pipeline = pipeline.reconfigured {
+                $0.makeImageDecoder = { _ in decoder }
+            }
+            weakPipeline = pipeline
+            let task = pipeline.imageTask(with: Test.request)
+            await decoder.didStartDecoding.wait()
+            task.cancel()
+            await #expect(throws: ImagePipeline.Error.cancelled) {
+                try await task.response
+            }
+        }
+        decoder.finishDecoding()
+
+        // THEN
+        await waitUntil { weakPipeline == nil }
+        #expect(weakPipeline == nil)
+    }
+
     // MARK: - Memory Cache Previews
 
     @Test func previewsAreNotStoredInMemoryCacheWhenDisabled() async throws {
