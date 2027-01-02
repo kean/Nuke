@@ -245,7 +245,7 @@ class AsyncTask<Value: Sendable, Error: Sendable>: AsyncTaskSubscriptionDelegate
             dependency.take()?.unsubscribe()
             onCancelled?()
         }
-        onDisposed?()
+        onDisposed.take()?()
     }
 
     // MARK: - Priority
@@ -427,8 +427,9 @@ final class TaskPool<Key: Hashable, Value: Sendable, Error: Sendable> {
         }
         let task = make()
         map[key] = task
-        task.onDisposed = { [weak self] in
-            self?.map[key] = nil
+        // Strong: the pool holds the task until then, so the cycle is already there.
+        task.onDisposed = {
+            self.map[key] = nil
         }
         return task.publisher
     }
