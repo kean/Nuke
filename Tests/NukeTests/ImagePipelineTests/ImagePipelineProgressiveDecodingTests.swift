@@ -380,6 +380,57 @@ struct ImagePipelineProgressiveDecodingTests {
         #expect(recordedPreviews.first?.container.isPreview == true)
     }
 
+    /// A reload that was cancelled after its first preview used to leave the
+    /// preview in the memory cache in place of the final image.
+    @Test func previewOfCancelledReloadDoesNotReplaceFinalImage() async throws {
+        // Given a final image in the memory cache
+        let image = Test.image
+        cache[Test.request] = ImageContainer(image: image)
+
+        // When a reload gets as far as its first preview and is cancelled
+        let request = ImageRequest(url: Test.url, options: [.reloadIgnoringCachedData])
+        let task = pipeline.imageTask(with: request)
+        var recordedPreviews: [ImageResponse] = []
+        for await preview in task.previews {
+            recordedPreviews.append(preview)
+            break
+        }
+        task.cancel()
+        _ = try? await task.response
+
+        // Then the reload still delivered its preview
+        #expect(recordedPreviews.count == 1)
+
+        // Then the final image is still in the memory cache
+        let cached = cache[Test.request]
+        #expect(cached?.isPreview == false)
+        #expect(cached?.image === image)
+    }
+
+    @Test func finalImageOfReloadReplacesCachedImage() async throws {
+        // Given a final image in the memory cache
+        let image = Test.image
+        cache[Test.request] = ImageContainer(image: image)
+
+        // When the image is reloaded
+        let request = ImageRequest(url: Test.url, options: [.reloadIgnoringCachedData])
+        let task = pipeline.imageTask(with: request)
+        var recordedPreviews: [ImageResponse] = []
+        for await preview in task.previews {
+            // Then the previews don't replace the cached image
+            #expect(cache[Test.request]?.image === image)
+            recordedPreviews.append(preview)
+            dataLoader.resume()
+        }
+        let response = try await task.response
+
+        // Then the final image of the reload replaces it
+        #expect(recordedPreviews.count == 2)
+        let cached = cache[Test.request]
+        #expect(cached?.isPreview == false)
+        #expect(cached?.image === response.image)
+    }
+
     // MARK: Scale
 
 #if os(iOS) || os(visionOS)

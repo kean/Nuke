@@ -132,8 +132,11 @@ extension ImagePipeline.Cache {
     }
 
     /// Returns the key the image was stored under, or `nil` if it wasn't.
+    ///
+    /// - parameter isKeepingFinalImage: If `true`, a preview isn't stored in
+    /// place of a final image.
     @discardableResult
-    func storeCachedImageInMemoryCache(_ image: ImageContainer, for request: ImageRequest) -> ImageCacheKey? {
+    func storeCachedImageInMemoryCache(_ image: ImageContainer, for request: ImageRequest, isKeepingFinalImage: Bool = false) -> ImageCacheKey? {
         guard !request.options.contains(.disableMemoryCacheWrites) else {
             return nil
         }
@@ -144,6 +147,9 @@ extension ImagePipeline.Cache {
             return nil
         }
         let key = makeImageCacheKey(for: request)
+        if isKeepingFinalImage, image.isPreview, let cached = imageCache[key], !cached.isPreview {
+            return nil
+        }
         imageCache[key] = image
         return key
     }
