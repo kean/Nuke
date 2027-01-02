@@ -559,13 +559,17 @@ struct ImagePipelineDiagnosticsTests {
     @Test func progressiveDecodingCountsThePreviews() async throws {
         // GIVEN
         let dataLoader = MockProgressiveDataLoader()
+        dataLoader.servesFirstChunkAutomatically = false
         let pipeline = dataLoader.makePipeline {
             $0.isDiagnosticsEnabled = true
         }
 
         // WHEN
+        // Subscribe before serving the first chunk, or its preview could be lost
         let task = pipeline.imageTask(with: Test.request)
-        for try await _ in task.previews {
+        let stream = task.previews
+        dataLoader.resume()
+        for try await _ in stream {
             dataLoader.resume()
         }
         _ = try await task.response

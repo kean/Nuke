@@ -47,9 +47,14 @@ struct ImagePipelineProgressiveDecodingTests {
         // - A pipeline with progressive decoding enabled
 
         // When
+        // Subscribe before serving the first chunk: a preview sent before would
+        // be lost, and nothing would serve the rest.
+        dataLoader.servesFirstChunkAutomatically = false
         var recordedPreviews: [ImageResponse] = []
         let task = pipeline.imageTask(with: Test.request)
-        for try await preview in task.previews {
+        let stream = task.previews
+        dataLoader.resume()
+        for try await preview in stream {
             // Then image previews are produced
             #expect(preview.container.isPreview)
 
@@ -367,10 +372,16 @@ struct ImagePipelineProgressiveDecodingTests {
         pipeline.configuration.dataLoadingQueue.isSuspended = true // Make sure no data is loaded
 
         // WHEN/THEN the pipeline finds the first preview in the memory cache,
-        // applies the remaining processors and delivers it
+        // applies the remaining processors and delivers it. The processing waits
+        // for the subscription: a preview sent before it would be lost, and there
+        // is never another one.
+        let processingQueue = pipeline.configuration.imageProcessingQueue
+        processingQueue.isSuspended = true
         let task = pipeline.imageTask(with: request)
+        let stream = task.previews
+        processingQueue.isSuspended = false
         var recordedPreviews: [ImageResponse] = []
-        for try await preview in task.previews {
+        for try await preview in stream {
             recordedPreviews.append(preview)
             break // Only need the first preview; data loading is suspended
         }
