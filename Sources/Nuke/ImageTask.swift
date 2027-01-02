@@ -150,7 +150,7 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     /// if the task is cancelled.
     ///
     /// - seealso: ``response``
-    public var image: PlatformImage {
+    nonisolated(nonsending) public var image: PlatformImage {
         get async throws(ImagePipeline.Error) {
             try await response.image
         }
@@ -168,7 +168,7 @@ public final class ImageTask: Hashable, Identifiable, CustomStringConvertible, S
     /// It is safe to await the response more than once and at any point in the
     /// task lifetime, including after it has already finished – every caller
     /// gets the same outcome.
-    public var response: ImageResponse {
+    nonisolated(nonsending) public var response: ImageResponse {
         get async throws(ImagePipeline.Error) {
             let result = await withTaskCancellationHandler {
                 await _task.value

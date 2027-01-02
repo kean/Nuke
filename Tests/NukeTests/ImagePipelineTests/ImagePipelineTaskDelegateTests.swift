@@ -54,6 +54,21 @@ struct ImagePipelineTaskDelegateTests {
         #expect(events.count == delegate.events.count - 2)
     }
 
+    /// The async methods stay on the actor that calls them, which saves a hop to
+    /// the global executor and back. Creating the task is the part that shows it.
+    @Test @MainActor func asyncMethodsRunOnTheCallingActor() async throws {
+        // GIVEN
+        var isMainThread: [Bool] = []
+        delegate.onTaskCreated = { _ in isMainThread.append(Thread.isMainThread) }
+
+        // WHEN
+        _ = try await pipeline.image(for: Test.request)
+        _ = try await pipeline.image(for: Test.url)
+
+        // THEN
+        #expect(isMainThread == [true, true])
+    }
+
     /// Documented: unlike the other task events, `imageTaskCreated` is called
     /// immediately, in the context that created the task.
     @Test @MainActor func taskCreationIsReportedSynchronouslyOnTheCallingThread() async throws {
